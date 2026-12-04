@@ -10,7 +10,7 @@ import { aMonedaBase, monedaISO, simboloMoneda, txnsEnMonedaBase, type MonedaCue
  * Un movimiento sin cuenta es de tarjeta, y las tarjetas son en quetzales.
  */
 export function useMonedas() {
-  const { monedasCuentas, perfil } = useSesion()
+  const { monedasCuentas, perfil, tiposCambio } = useSesion()
   const tipoCambioUSD = perfil.tipo_cambio_usd
 
   const monedaDe = useCallback(
@@ -21,9 +21,10 @@ export function useMonedas() {
   return useMemo(() => ({
     tipoCambioUSD,
     monedaDe,
-    enBase: (centavos: number, moneda: string | null | undefined) => aMonedaBase(centavos, moneda, tipoCambioUSD),
+    tiposCambio,
+    enBase: (centavos: number, moneda: string | null | undefined) => aMonedaBase(centavos, moneda, tiposCambio),
     txnsEnBase: <T extends { cantidad: number; cuenta_id?: string | null }>(txns: T[]) =>
-      txnsEnMonedaBase(txns, monedaDe, tipoCambioUSD),
+      txnsEnMonedaBase(txns, monedaDe, tiposCambio),
     /** El símbolo para la etiqueta de un campo de monto en esa moneda ("Q", "US$"…). */
     simbolo: (moneda: MonedaCuenta) => simboloMoneda({ moneda: monedaISO(moneda, perfil.moneda), locale: perfil.locale }),
     /** El código ISO, para exportar: 'GTQ' es la moneda del perfil. */
@@ -38,5 +39,5 @@ export function useMonedas() {
      * perfil ya es el dólar (convertiría US$ a US$ con el tipo de cambio).
      */
     ofrecerDolares: perfil.moneda !== 'USD',
-  }), [tipoCambioUSD, monedaDe, perfil.moneda, perfil.locale])
+  }), [tipoCambioUSD, tiposCambio, monedaDe, perfil.moneda, perfil.locale])
 }

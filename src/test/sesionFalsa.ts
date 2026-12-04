@@ -27,6 +27,7 @@ export function sesionFalsa(perfil: Partial<Perfil> = {}, errorPerfil: string | 
     totalPatrimonio: 0,
     monedasCuentas: {},
     monedaCuentasDisponible: true,
+    tiposCambio: { USD: 775, GTQ: 100 },
     categoriasGasto: [],
     categoriasIngreso: [],
     coloresCategorias: {},

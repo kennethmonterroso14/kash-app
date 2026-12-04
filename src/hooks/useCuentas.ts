@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { decidirBajaCuenta } from '../lib/bajaCuenta'
-import type { MonedaCuenta } from '../lib/finanzas'
+import { comoMonedaCuenta, type MonedaCuenta } from '../lib/finanzas'
 
 export interface Cuenta {
   id: string
@@ -76,7 +76,7 @@ export function useCuentas(userId: string | undefined) {
       setMonedaDisponible(!sinColumna)
       setTodas(((data ?? []) as unknown as Partial<Cuenta>[]).map(c => ({
         ...(c as Cuenta),
-        moneda: c.moneda === 'USD' ? 'USD' : 'GTQ',
+        moneda: comoMonedaCuenta(c.moneda),
       })))
     }
     setLoading(false)

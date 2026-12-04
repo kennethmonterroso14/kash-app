@@ -16,8 +16,9 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
-  calcAjusteParaSaldo, calcEstadisticasMes, calcTotalCuentas, convertirMoneda, formatMoneda, monedaISO,
-  txnsEnMonedaBase, type MonedaCuenta, type OpcionesMoneda, type Transaccion,
+  calcAjusteParaSaldo, calcEstadisticasMes, calcTotalCuentas, comoMonedaCuenta, convertirMoneda, formatMoneda,
+  monedaISO, tiposCambioDe, txnsEnMonedaBase, type MonedaCuenta, type OpcionesMoneda, type TiposCambio,
+  type Transaccion,
 } from '../../src/lib/finanzas.js'
 import { CATEGORIAS_GASTO, CATEGORIAS_INGRESO, hoyEn, zonaValida } from '../../src/lib/constants.js'
 import { crearCuentaConSaldoEn } from '../../src/lib/altaCuentaEn.js'
@@ -61,8 +62,8 @@ interface Perfil extends OpcionesMoneda {
   nombre: string
   zona: string
   hoy: string
-  /** Centavos de la moneda del perfil por US$1 (775 = Q7.75): convierte las cuentas en dólares. */
-  tipoCambioUSD: number
+  /** Centavos de la moneda del perfil por unidad de cada moneda (USD 775 = Q7.75): ver `tiposCambioDe`. */
+  tipos: TiposCambio
 }
 
 async function cargarPerfil({ db, userId }: Contexto): Promise<Perfil> {
@@ -76,7 +77,7 @@ async function cargarPerfil({ db, userId }: Contexto): Promise<Perfil> {
   }
   return {
     nombre: data.nombre, moneda: data.moneda, locale: data.locale,
-    zona: data.zona_horaria, hoy: hoyEn(data.zona_horaria), tipoCambioUSD: data.tipo_cambio_usd,
+    zona: data.zona_horaria, hoy: hoyEn(data.zona_horaria), tipos: tiposCambioDe(data),
   }
 }
 
@@ -89,7 +90,6 @@ const formateadorEn = (perfil: Perfil, moneda: MonedaCuenta = 'GTQ') =>
 
 /** Sin la migración de cuentas en dólares, leer `moneda` falla: todas son de la moneda del perfil. */
 const faltaColumnaMoneda = (error: { message: string } | null) => !!error && /moneda/.test(error.message)
-const comoMoneda = (m: unknown): MonedaCuenta => (m === 'USD' ? 'USD' : 'GTQ')
 
 interface CuentaFila { id: string; nombre: string; tipo: string; saldo: number; moneda: MonedaCuenta }
 type FilaLeida = Omit<CuentaFila, 'moneda'> & { moneda?: string }
@@ -104,7 +104,7 @@ async function cargarCuentas({ db, userId }: Contexto): Promise<CuentaFila[]> {
   let { data, error } = await leer('id, nombre, tipo, saldo, moneda')
   if (faltaColumnaMoneda(error)) ({ data, error } = await leer('id, nombre, tipo, saldo'))
   if (error) fallo('leer tus cuentas', error)
-  return (data ?? []).map(c => ({ ...c, moneda: comoMoneda(c.moneda) }))
+  return (data ?? []).map(c => ({ ...c, moneda: comoMonedaCuenta(c.moneda) }))
 }
 
 /**
@@ -120,7 +120,7 @@ async function cargarTodasLasCuentas({ db, userId }: Contexto) {
   let { data, error } = await leer('id, nombre, moneda')
   if (faltaColumnaMoneda(error)) ({ data, error } = await leer('id, nombre'))
   if (error) fallo('leer tus cuentas', error)
-  const porId = new Map((data ?? []).map(c => [c.id, { nombre: c.nombre, moneda: comoMoneda(c.moneda) }]))
+  const porId = new Map((data ?? []).map(c => [c.id, { nombre: c.nombre, moneda: comoMonedaCuenta(c.moneda) }]))
   return {
     nombreDe: (id: string) => porId.get(id)?.nombre ?? id,
     /** Un movimiento sin cuenta es de tarjeta: en la moneda del perfil. */
@@ -194,14 +194,14 @@ const obtenerContexto: Herramienta = {
     const fmt = formateadorEn(perfil)
     const hayDolares = cuentas.some(c => c.moneda === 'USD')
     // El mismo total que el Resumen de la app: las cuentas en dólares, convertidas.
-    const total = calcTotalCuentas(cuentas, perfil.tipoCambioUSD)
+    const total = calcTotalCuentas(cuentas, perfil.tipos)
     return {
       perfil: {
         nombre: perfil.nombre, moneda: perfil.moneda, zona_horaria: perfil.zona,
         hoy: perfil.hoy, mes_actual: perfil.hoy.slice(0, 7),
         ...(hayDolares && {
-          tipo_cambio_usd: unidades(perfil.tipoCambioUSD),
-          tipo_cambio_texto: `${fmt(perfil.tipoCambioUSD)} por US$1`,
+          tipo_cambio_usd: unidades(perfil.tipos.USD ?? 0),
+          tipo_cambio_texto: `${fmt(perfil.tipos.USD ?? 0)} por US$1`,
         }),
       },
       cuentas: cuentas.map(c => ({
@@ -313,7 +313,7 @@ const resumenMes: Herramienta = {
     const txns = (data ?? []) as (Transaccion & { cuenta_id: string | null })[]
     // Como el Resumen de la app: una cuenta en dólares suma convertida.
     const enDolares = txns.filter(t => cuentas.monedaDe(t.cuenta_id) === 'USD').length
-    const e = calcEstadisticasMes(txnsEnMonedaBase(txns, cuentas.monedaDe, perfil.tipoCambioUSD))
+    const e = calcEstadisticasMes(txnsEnMonedaBase(txns, cuentas.monedaDe, perfil.tipos))
     const fmt = formateadorEn(perfil)
     const porCategoria = Object.entries(e.porCategoria)
       .sort((a, b) => b[1] - a[1])
@@ -331,7 +331,7 @@ const resumenMes: Herramienta = {
       gastos_por_categoria: porCategoria,
       ...(enDolares > 0 && {
         nota: `${enDolares} movimiento(s) de cuentas en dólares se convirtieron a ${perfil.moneda} a ` +
-          `${fmt(perfil.tipoCambioUSD)} por US$1.`,
+          `${fmt(perfil.tipos.USD ?? 0)} por US$1.`,
       }),
     }
   },
@@ -501,7 +501,7 @@ const transferir: Herramienta = {
     }
     const recibidos = !entreMonedas ? centavos
       : args.monto_recibido !== undefined ? leerMonto(args.monto_recibido, 'monto_recibido')
-      : convertirMoneda(centavos, desde.moneda, hacia.moneda, perfil.tipoCambioUSD)
+      : convertirMoneda(centavos, desde.moneda, hacia.moneda, perfil.tipos)
 
     const base = { user_id: ctx.userId, categoria: 'Transferencia', tipo: 'ajuste' as const, descripcion, fecha }
     const { error } = await ctx.db.from('transacciones').insert([

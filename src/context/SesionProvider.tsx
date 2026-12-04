@@ -4,7 +4,7 @@ import { useCuentas } from '../hooks/useCuentas'
 import { useCategorias } from '../hooks/useCategorias'
 import { useTarjetas } from '../hooks/useTarjetas'
 import { zonaValida } from '../lib/constants'
-import { calcTotalCuentas } from '../lib/finanzas'
+import { calcTotalCuentas, tiposCambioDe } from '../lib/finanzas'
 import { aplicarAcento, esAcentoValido } from '../lib/acento'
 import { SesionCtx, PERFIL_DEFAULT, type Perfil, type Sesion } from './sesion'
 
@@ -119,16 +119,19 @@ export function SesionProvider(
     [tarjetas, invalidarTxns],
   )
 
+  // Cambia solo si cambia un tipo de cambio o la moneda del perfil: guardar uno
+  // nuevo (useTipoCambio) refresca el perfil y todo lo convertido se recalcula.
+  const tiposCambio = useMemo(() => tiposCambioDe(perfil), [perfil])
+
   const valor = useMemo<Sesion>(() => ({
     userId,
     email,
     perfil,
     cuentas: cuentas.cuentas,
-    // Con el tipo de cambio del perfil: guardar uno nuevo (useTipoCambio)
-    // refresca el perfil y este total se recalcula solo.
-    totalPatrimonio: calcTotalCuentas(cuentas.cuentas, perfil.tipo_cambio_usd),
+    totalPatrimonio: calcTotalCuentas(cuentas.cuentas, tiposCambio),
     monedasCuentas: cuentas.monedas,
     monedaCuentasDisponible: cuentas.monedaDisponible,
+    tiposCambio,
     categoriasGasto: categorias.categoriasGasto,
     categoriasIngreso: categorias.categoriasIngreso,
     coloresCategorias: categorias.coloresCategorias,
@@ -171,7 +174,7 @@ export function SesionProvider(
     cerrarCiclo: tarjetas.cerrarCiclo,
     registrarCargo: registrarCargoTC,
     registrarPago: registrarPagoTC,
-  }), [userId, email, perfil, perfilCargando, perfilError, refrescarPerfil, cuentas, categorias, tarjetas, generacionTxns, invalidarTxns, registrarCargoTC, registrarPagoTC])
+  }), [userId, email, perfil, perfilCargando, perfilError, refrescarPerfil, cuentas, tiposCambio, categorias, tarjetas, generacionTxns, invalidarTxns, registrarCargoTC, registrarPagoTC])
 
   return <SesionCtx.Provider value={valor}>{children}</SesionCtx.Provider>
 }

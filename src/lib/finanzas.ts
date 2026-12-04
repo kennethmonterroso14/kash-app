@@ -600,47 +600,85 @@ export function usdToGTQ(montoUSD_centavos: number, tipoCambioUSD: number): numb
   return Math.round(montoUSD_centavos * tipoCambioUSD / 100)
 }
 
-/** El inverso de `usdToGTQ`: centavos GTQ → centavos USD. */
-export function gtqToUSD(montoGTQ_centavos: number, tipoCambioUSD: number): number {
-  if (tipoCambioUSD <= 0) throw new Error('tipoCambioUSD debe ser > 0')
-  return Math.round(montoGTQ_centavos * 100 / tipoCambioUSD)
-}
-
-// ─── CUENTAS EN DÓLARES ──────────────────────────────────────────
+// ─── CUENTAS EN OTRA MONEDA ──────────────────────────────────────
 //
 // Una cuenta guarda su saldo y TODOS sus movimientos en su propia moneda (el
 // trigger de saldo no sabe de monedas: suma `cantidad`). Lo que SUMA entre
 // cuentas —el patrimonio, las estadísticas del mes, presupuestos— pasa primero
-// a la moneda del perfil con el tipo de cambio del perfil; lo que MUESTRA una
-// cuenta o un movimiento usa la moneda de su cuenta. Misma convención que
-// `inversiones.moneda`: 'GTQ' es la moneda del perfil y solo 'USD' se convierte.
+// a la moneda del perfil con su tipo de cambio; lo que MUESTRA una cuenta o un
+// movimiento usa la moneda de su cuenta. Misma convención que
+// `inversiones.moneda`: 'GTQ' es la moneda del perfil.
 
-export type MonedaCuenta = 'GTQ' | 'USD'
+/** Las monedas que puede tener una cuenta además de la del perfil ('GTQ'). */
+export const MONEDAS_EXTRANJERAS = ['USD', 'EUR'] as const
+export type MonedaExtranjera = typeof MONEDAS_EXTRANJERAS[number]
+export type MonedaCuenta = 'GTQ' | MonedaExtranjera
+
+/** `cuentas.moneda` como llega de la base (o de una IA): lo que no es extranjera es la del perfil. */
+export const comoMonedaCuenta = (moneda: unknown): MonedaCuenta =>
+  (MONEDAS_EXTRANJERAS as readonly unknown[]).includes(moneda) ? moneda as MonedaExtranjera : 'GTQ'
+
+/**
+ * Los tipos de cambio: centavos de la moneda del perfil por UNA unidad de cada
+ * moneda (USD: 775 = Q7.75 por US$1). La del perfil vale 100 —no se convierte—,
+ * también bajo 'GTQ', que en `cuentas.moneda` quiere decir "la del perfil".
+ */
+export type TiposCambio = Readonly<Partial<Record<string, number>>>
+
+/**
+ * Los tipos de cambio del perfil como mapa. `tipo_cambio_eur` es null en una
+ * base sin la migración de las cuentas en euros: entonces el mapa no trae EUR.
+ * Con el perfil en dólares, USD vale 100: una cuenta "en dólares" no se convierte.
+ */
+export function tiposCambioDe(
+  perfil: { moneda: string; tipo_cambio_usd: number; tipo_cambio_eur?: number | null },
+): TiposCambio {
+  return {
+    USD: perfil.tipo_cambio_usd,
+    ...(perfil.tipo_cambio_eur != null && { EUR: perfil.tipo_cambio_eur }),
+    GTQ: 100,
+    [perfil.moneda]: 100,
+  }
+}
+
+/** La tasa de una moneda. Lanza sin una positiva: sumar sin convertir mentiría en silencio. */
+function tasa(moneda: string | null | undefined, tipos: TiposCambio): number {
+  if (!moneda || moneda === 'GTQ') return 100
+  const t = tipos[moneda]
+  if (t === undefined || !(t > 0)) throw new Error(`No hay tipo de cambio para ${moneda}`)
+  return t
+}
 
 /**
  * La moneda ISO de un monto guardado con `cuentas.moneda` o `inversiones.moneda`:
- * 'USD' es dólares y cualquier otra ('GTQ') es la moneda del PERFIL, no
- * quetzales literales. Para formatear o mostrar el símbolo, nunca la columna tal cual.
+ * 'GTQ' (o nada) es la moneda del PERFIL, no quetzales literales; cualquier otra
+ * es ella misma. Para formatear o mostrar el símbolo, nunca la columna tal cual.
  */
 export const monedaISO = (moneda: string | null | undefined, monedaPerfil: string): string =>
-  moneda === 'USD' ? 'USD' : monedaPerfil
+  !moneda || moneda === 'GTQ' ? monedaPerfil : moneda
 
 /** Un monto guardado en `moneda`, expresado en la moneda del perfil. */
-export const aMonedaBase = (centavos: number, moneda: string | null | undefined, tipoCambioUSD: number): number =>
-  moneda === 'USD' ? usdToGTQ(centavos, tipoCambioUSD) : centavos
-
-/** De una moneda de cuenta a otra, para las dos patas de una transferencia. */
-export function convertirMoneda(centavos: number, de: MonedaCuenta, a: MonedaCuenta, tipoCambioUSD: number): number {
-  if (de === a) return centavos
-  return de === 'USD' ? usdToGTQ(centavos, tipoCambioUSD) : gtqToUSD(centavos, tipoCambioUSD)
+export function aMonedaBase(centavos: number, moneda: string | null | undefined, tipos: TiposCambio): number {
+  const t = tasa(moneda, tipos)
+  return t === 100 ? centavos : Math.round(centavos * t / 100)
 }
 
-/** El patrimonio en cuentas, en la moneda del perfil: las cuentas USD, convertidas. */
+/**
+ * De una moneda de cuenta a otra, para las dos patas de una transferencia.
+ * Pasa por la moneda del perfil con UN solo redondeo: de dólares a euros es
+ * `centavos × tasa(USD) / tasa(EUR)`, no dos conversiones redondeadas.
+ */
+export function convertirMoneda(centavos: number, de: string, a: string, tipos: TiposCambio): number {
+  if (de === a) return centavos
+  return Math.round(centavos * tasa(de, tipos) / tasa(a, tipos))
+}
+
+/** El patrimonio en cuentas, en la moneda del perfil: las de otra moneda, convertidas. */
 export function calcTotalCuentas(
   cuentas: { saldo: number; moneda?: string | null }[],
-  tipoCambioUSD: number,
+  tipos: TiposCambio,
 ): number {
-  return cuentas.reduce((s, c) => s + aMonedaBase(c.saldo, c.moneda, tipoCambioUSD), 0)
+  return cuentas.reduce((s, c) => s + aMonedaBase(c.saldo, c.moneda, tipos), 0)
 }
 
 /**
@@ -654,11 +692,12 @@ export function calcTotalCuentas(
 export function txnsEnMonedaBase<T extends { cantidad: number; cuenta_id?: string | null }>(
   txns: T[],
   monedaDe: (cuentaId: string | null | undefined) => string,
-  tipoCambioUSD: number,
+  tipos: TiposCambio,
 ): T[] {
-  return txns.map(t =>
-    monedaDe(t.cuenta_id) === 'USD' ? { ...t, cantidad: usdToGTQ(t.cantidad, tipoCambioUSD) } : t,
-  )
+  return txns.map(t => {
+    const cantidad = aMonedaBase(t.cantidad, monedaDe(t.cuenta_id), tipos)
+    return cantidad === t.cantidad ? t : { ...t, cantidad }
+  })
 }
 
 /**

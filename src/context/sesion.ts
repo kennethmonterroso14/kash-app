@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react'
 import type { Cuenta, useCuentas } from '../hooks/useCuentas'
 import type { CategoriaUsuario, useCategorias } from '../hooks/useCategorias'
 import type { useTarjetas } from '../hooks/useTarjetas'
-import type { TarjetaCredito, ResumenTC, MonedaCuenta } from '../lib/finanzas'
+import type { TarjetaCredito, ResumenTC, MonedaCuenta, TiposCambio } from '../lib/finanzas'
 
 /**
  * Datos que se cargan UNA vez por sesión y que casi todas las páginas
@@ -57,6 +57,8 @@ export interface Sesion {
   monedasCuentas: Record<string, MonedaCuenta>
   /** false si la base no tiene `cuentas.moneda` todavía: no se ofrece elegir. */
   monedaCuentasDisponible: boolean
+  /** Los tipos de cambio del perfil como mapa (`tiposCambioDe`): con esto se suma entre monedas. */
+  tiposCambio: TiposCambio
   categoriasGasto: string[]
   categoriasIngreso: string[]
   coloresCategorias: Record<string, string>

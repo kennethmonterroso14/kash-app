@@ -90,9 +90,9 @@ export default function ModalNuevoMovimiento({ agregar, agregarTransferencia, on
     : monedaDeCuenta(cuentaId)
   const monedaDestino = monedaDeCuenta(transferA)
   const entreMonedas = tipo === 'transferencia' && !!transferDe && !!transferA && monedaMonto !== monedaDestino
-  const { simbolo } = useMonedas()
+  const { simbolo, tiposCambio } = useMonedas()
   const montoSugerido = entreMonedas && parseFloat(cantidad) > 0
-    ? convertirMoneda(toCentavos(parseFloat(cantidad)), monedaMonto, monedaDestino, perfil.tipo_cambio_usd)
+    ? convertirMoneda(toCentavos(parseFloat(cantidad)), monedaMonto, monedaDestino, tiposCambio)
     : null
 
   const cambiarTipo = (t: Tipo) => {

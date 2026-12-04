@@ -15,7 +15,7 @@ import {
   promedioCentavos,
   centavosConSigno,
   calcAjusteParaSaldo,
-  gtqToUSD, monedaISO,
+  monedaISO, tiposCambioDe, comoMonedaCuenta,
   aMonedaBase,
   convertirMoneda,
   calcTotalCuentas,
@@ -702,53 +702,75 @@ describe('calcAjusteParaSaldo', () => {
   })
 })
 
-describe('cuentas en dólares', () => {
-  const TC = 775   // Q7.75 por US$1
+describe('cuentas en otra moneda', () => {
+  // Perfil en quetzales: Q7.75 por US$1 y Q8.90 por €1.
+  const TC = tiposCambioDe({ moneda: 'GTQ', tipo_cambio_usd: 775, tipo_cambio_eur: 890 })
 
-  it("monedaISO: 'USD' es dólares y 'GTQ' es la moneda del perfil, sea cual sea", () => {
+  it("monedaISO: 'GTQ' es la moneda del perfil, sea cual sea; cualquier otra es ella misma", () => {
     expect(monedaISO('USD', 'GTQ')).toBe('USD')
+    expect(monedaISO('EUR', 'GTQ')).toBe('EUR')
     expect(monedaISO('GTQ', 'GTQ')).toBe('GTQ')
     expect(monedaISO('GTQ', 'HNL')).toBe('HNL')
     expect(monedaISO(null, 'MXN')).toBe('MXN')
   })
 
-  it('gtqToUSD es el inverso de usdToGTQ, redondeando al centavo', () => {
-    expect(gtqToUSD(77_500, TC)).toBe(10_000)        // Q775 → $100
-    expect(gtqToUSD(4_500, TC)).toBe(581)            // Q45 → $5.806… → $5.81
-    expect(() => gtqToUSD(100, 0)).toThrow()
+  it('tiposCambioDe: la moneda del perfil vale 100, y sin la columna del euro no hay EUR', () => {
+    expect(TC).toEqual({ USD: 775, EUR: 890, GTQ: 100 })
+    // Con el perfil en dólares, una cuenta "en dólares" no se convierte.
+    expect(tiposCambioDe({ moneda: 'USD', tipo_cambio_usd: 775, tipo_cambio_eur: 116 }).USD).toBe(100)
+    expect(tiposCambioDe({ moneda: 'GTQ', tipo_cambio_usd: 775, tipo_cambio_eur: null })).not.toHaveProperty('EUR')
   })
 
-  it('aMonedaBase solo convierte USD', () => {
+  it('comoMonedaCuenta: lo que no es USD ni EUR es la moneda del perfil', () => {
+    expect(comoMonedaCuenta('EUR')).toBe('EUR')
+    expect(comoMonedaCuenta('USD')).toBe('USD')
+    expect(comoMonedaCuenta('GTQ')).toBe('GTQ')
+    expect(comoMonedaCuenta('JPY')).toBe('GTQ')
+    expect(comoMonedaCuenta(undefined)).toBe('GTQ')
+  })
+
+  it('aMonedaBase convierte con la tasa de cada moneda, y sin tasa lanza en vez de sumar sin convertir', () => {
     expect(aMonedaBase(10_000, 'USD', TC)).toBe(77_500)
+    expect(aMonedaBase(10_000, 'EUR', TC)).toBe(89_000)
     expect(aMonedaBase(10_000, 'GTQ', TC)).toBe(10_000)
     expect(aMonedaBase(10_000, undefined, TC)).toBe(10_000)
     expect(aMonedaBase(-5_000, 'USD', TC)).toBe(-38_750)
+    expect(() => aMonedaBase(10_000, 'EUR', { USD: 775 })).toThrow(/EUR/)
+    expect(() => aMonedaBase(10_000, 'USD', { USD: 0 })).toThrow()
   })
 
-  it('convertirMoneda va en los dos sentidos y no toca la misma moneda', () => {
+  it('convertirMoneda va en cualquier sentido; entre extranjeras, con un solo redondeo', () => {
     expect(convertirMoneda(10_000, 'USD', 'GTQ', TC)).toBe(77_500)
     expect(convertirMoneda(77_500, 'GTQ', 'USD', TC)).toBe(10_000)
-    expect(convertirMoneda(1_234, 'USD', 'USD', TC)).toBe(1_234)
+    expect(convertirMoneda(4_500, 'GTQ', 'USD', TC)).toBe(581)        // Q45 → $5.806… → $5.81
+    expect(convertirMoneda(89_000, 'GTQ', 'EUR', TC)).toBe(10_000)
+    // US$100 = Q775 = €87.078… → €87.08. Y sin redondear a quetzales en el
+    // medio: US$0.27 son €0.2351… → €0.24; pasando por Q2.09 darían €0.23.
+    expect(convertirMoneda(10_000, 'USD', 'EUR', TC)).toBe(8_708)
+    expect(convertirMoneda(27, 'USD', 'EUR', TC)).toBe(24)
+    expect(convertirMoneda(1_234, 'EUR', 'EUR', TC)).toBe(1_234)
   })
 
   it('calcTotalCuentas suma en la moneda del perfil', () => {
     expect(calcTotalCuentas([
       { saldo: 100_000 },                     // Q1,000
       { saldo: 150_000, moneda: 'USD' },      // US$1,500 → Q11,625
+      { saldo: 30_000, moneda: 'EUR' },       // €300 → Q2,670
       { saldo: -20_000, moneda: 'GTQ' },      // sobregiro de Q200
-    ], TC)).toBe(100_000 + 1_162_500 - 20_000)
+    ], TC)).toBe(100_000 + 1_162_500 + 267_000 - 20_000)
   })
 
-  it('txnsEnMonedaBase convierte solo los movimientos de cuentas USD, sin tocar el original', () => {
+  it('txnsEnMonedaBase convierte solo los movimientos de otra moneda, sin tocar el original', () => {
     const txns = [
       { id: 'a', cantidad: -10_000, cuenta_id: 'usd', tipo: 'gasto' as const },
+      { id: 'e', cantidad: -10_000, cuenta_id: 'eur', tipo: 'gasto' as const },
       { id: 'b', cantidad: -10_000, cuenta_id: 'gtq', tipo: 'gasto' as const },
       { id: 'c', cantidad: -10_000, cuenta_id: null, tipo: 'gasto_tc' as const },
     ]
-    const monedaDe = (id: string | null | undefined) => (id === 'usd' ? 'USD' : 'GTQ')
+    const monedaDe = (id: string | null | undefined) => (id === 'usd' ? 'USD' : id === 'eur' ? 'EUR' : 'GTQ')
     const base = txnsEnMonedaBase(txns, monedaDe, TC)
-    expect(base.map(t => t.cantidad)).toEqual([-77_500, -10_000, -10_000])
-    expect(base[1]).toBe(txns[1])
+    expect(base.map(t => t.cantidad)).toEqual([-77_500, -89_000, -10_000, -10_000])
+    expect(base[2]).toBe(txns[2])
     expect(txns[0].cantidad).toBe(-10_000)
   })
 
