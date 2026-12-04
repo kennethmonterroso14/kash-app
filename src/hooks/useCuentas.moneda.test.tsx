@@ -17,6 +17,7 @@ const FILAS = [
   { id: 'q', nombre: 'BAC', tipo: 'corriente', saldo: 100_000, color: '#fff', activa: true, moneda: 'GTQ' },
   { id: 'd', nombre: 'BI Dólares', tipo: 'ahorro', saldo: 150_000, color: '#fff', activa: true, moneda: 'USD' },
   { id: 'v', nombre: 'Vieja USD', tipo: 'ahorro', saldo: 0, color: '#fff', activa: false, moneda: 'USD' },
+  { id: 'e', nombre: 'Euros', tipo: 'efectivo', saldo: 20_000, color: '#fff', activa: true, moneda: 'EUR' },
 ]
 
 vi.mock('../lib/supabase', () => ({
@@ -54,8 +55,9 @@ afterEach(() => { cleanup(); sinColumna = false; lecturas = []; escrituras = [] 
 describe('useCuentas con monedas', () => {
   it('muestra las activas, pero conoce la moneda de todas (también las archivadas)', async () => {
     const r = await montar()
-    expect(r.current.cuentas.map(c => c.id)).toEqual(['q', 'd'])
-    expect(r.current.monedas).toEqual({ q: 'GTQ', d: 'USD', v: 'USD' })
+    expect(r.current.cuentas.map(c => c.id)).toEqual(['q', 'd', 'e'])
+    // El euro se conserva: antes todo lo que no era USD caía en quetzales.
+    expect(r.current.monedas).toEqual({ q: 'GTQ', d: 'USD', v: 'USD', e: 'EUR' })
     expect(r.current.monedaDisponible).toBe(true)
   })
 
@@ -63,7 +65,7 @@ describe('useCuentas con monedas', () => {
     sinColumna = true
     const r = await montar()
     expect(r.current.error).toBeNull()
-    expect(r.current.cuentas.map(c => c.moneda)).toEqual(['GTQ', 'GTQ'])
+    expect(r.current.cuentas.map(c => c.moneda)).toEqual(['GTQ', 'GTQ', 'GTQ'])
     expect(r.current.monedaDisponible).toBe(false)
     expect(lecturas).toHaveLength(2)
 

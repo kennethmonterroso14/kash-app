@@ -8,6 +8,16 @@ import { calcTotalCuentas, tiposCambioDe } from '../lib/finanzas'
 import { aplicarAcento, esAcentoValido } from '../lib/acento'
 import { SesionCtx, PERFIL_DEFAULT, type Perfil, type Sesion } from './sesion'
 
+/**
+ * Columnas del perfil que una base puede no tener todavía, por grupo (una
+ * migración cada uno). Sin ellas el perfil carga igual: no tumban la moneda ni
+ * la zona, que de eso depende todo lo demás.
+ *   · `acento`: cosmético; sin él el acento queda solo en este dispositivo.
+ *   · el tipo del euro: sin él no se ofrecen cuentas en euros.
+ */
+const OPCIONALES = [['acento'], ['tipo_cambio_eur', 'tipo_cambio_eur_actualizado_at']]
+type ColumnaOpcional = 'acento' | 'tipo_cambio_eur' | 'tipo_cambio_eur_actualizado_at'
+
 export function SesionProvider(
   { userId, email, children }: { userId: string; email: string | null; children: ReactNode },
 ) {
@@ -36,16 +46,24 @@ export function SesionProvider(
     const columnas = 'nombre, moneda, locale, zona_horaria, tipo_cambio_usd, tipo_cambio_actualizado_at'
     // Con la lista de columnas armada en runtime supabase-js no puede inferir
     // la fila, así que se tipa acá: son las columnas de `Perfil`.
-    const leer = async (cols: string) => {
-      const r = await supabase.from('profiles').select(cols).eq('user_id', userId).maybeSingle()
-      return { data: r.data as (Omit<Perfil, 'acento'> & { acento?: string | null }) | null, error: r.error }
+    const leer = async (grupos: string[][]) => {
+      const r = await supabase.from('profiles').select([columnas, ...grupos.flat()].join(', '))
+        .eq('user_id', userId).maybeSingle()
+      return {
+        data: r.data as (Omit<Perfil, ColumnaOpcional> & Partial<Pick<Perfil, ColumnaOpcional>>) | null,
+        error: r.error,
+      }
     }
-    let { data, error } = await leer(`${columnas}, acento`)
-    // `acento` es la única columna opcional: es cosmética, y una base sin su
-    // migración no tiene por qué tumbar el perfil entero (moneda, zona). Sin
-    // ella se relee sin la columna y el acento queda solo en este dispositivo.
-    if (error && /acento/.test(error.message)) {
-      ({ data, error } = await leer(columnas))
+    // Si falla por una columna opcional, se relee sin su grupo (y así con la
+    // siguiente): lo que falte queda en su valor de PERFIL_DEFAULT.
+    let grupos = OPCIONALES
+    let { data, error } = await leer(grupos)
+    while (error) {
+      const mensaje = error.message
+      const falta = grupos.find(g => g.some(c => mensaje.includes(c)))
+      if (!falta) break
+      grupos = grupos.filter(g => g !== falta)
+      ;({ data, error } = await leer(grupos))
     }
     if (gen !== genRef.current) return
     if (error) {

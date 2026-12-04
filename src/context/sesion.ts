@@ -24,6 +24,9 @@ export interface Perfil {
   zona_horaria: string
   tipo_cambio_usd: number
   tipo_cambio_actualizado_at: string | null
+  /** Centavos del perfil por €1. Null en una base sin la migración de las cuentas en euros. */
+  tipo_cambio_eur: number | null
+  tipo_cambio_eur_actualizado_at: string | null
   /** El color de acento (ver `acentos` en tokens.js). Null en una base sin la columna. */
   acento: string | null
 }
@@ -38,6 +41,8 @@ export const PERFIL_DEFAULT: Perfil = {
   zona_horaria: 'America/Guatemala',
   tipo_cambio_usd: 775,
   tipo_cambio_actualizado_at: null,
+  tipo_cambio_eur: null,
+  tipo_cambio_eur_actualizado_at: null,
   acento: null,
 }
 

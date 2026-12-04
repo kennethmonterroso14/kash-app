@@ -21,15 +21,17 @@ let mensajeDeFallo: string | null = null
 // opcional `acento` ausente: el provider relee sin ella).
 let primerFalloPerfil: string | null = null
 
+const CUENTAS = [
+  { id: 'c1', nombre: 'BI Ahorros', tipo: 'ahorro', saldo: 150000, color: '#4ade80', activa: true },
+  { id: 'c2', nombre: 'Efectivo', tipo: 'efectivo', saldo: 50000, color: '#fb923c', activa: true },
+]
+
 const filasPorTabla: Record<string, unknown[]> = {
   profiles: [{
     nombre: 'Kenneth', moneda: 'GTQ', locale: 'es-GT', zona_horaria: 'America/Guatemala',
     tipo_cambio_usd: 775, tipo_cambio_actualizado_at: null,
   }],
-  cuentas: [
-    { id: 'c1', nombre: 'BI Ahorros', tipo: 'ahorro', saldo: 150000, color: '#4ade80', activa: true },
-    { id: 'c2', nombre: 'Efectivo', tipo: 'efectivo', saldo: 50000, color: '#fb923c', activa: true },
-  ],
+  cuentas: [],
   categorias_usuario: [{ id: 'k1', nombre: 'Mascotas', tipo: 'gasto', color: '#f97316' }],
   tarjetas_credito: [{
     id: 't1', nombre: 'BAC Visa', banco: 'BAC', ultimos_4: '1234',
@@ -76,6 +78,7 @@ function Sonda() {
       <p data-testid="email">{s.email ?? '(sin email)'}</p>
       <p data-testid="cuentas">{s.cuentas.length}</p>
       <p data-testid="patrimonio">{s.totalPatrimonio}</p>
+      <p data-testid="tipos">{Object.keys(s.tiposCambio).sort().join(',')}</p>
       <p data-testid="tarjetas">{s.tarjetas.length}</p>
       <p data-testid="cat-propias">{s.categoriasPropias.length}</p>
       <p data-testid="cat-gasto-incluye">{String(s.categoriasGasto.includes('Mascotas'))}</p>
@@ -92,6 +95,7 @@ beforeEach(() => {
   mensajeDeFallo = null
   primerFalloPerfil = null
   delete document.documentElement.dataset.acento
+  filasPorTabla.cuentas = CUENTAS
   filasPorTabla.profiles = [{
     nombre: 'Kenneth', moneda: 'GTQ', locale: 'es-GT', zona_horaria: 'America/Guatemala',
     tipo_cambio_usd: 775, tipo_cambio_actualizado_at: null,
@@ -181,6 +185,30 @@ describe('SesionProvider', () => {
     await waitFor(() => expect(screen.getByTestId('nombre')).toHaveTextContent('Kenneth'))
     expect(screen.getByTestId('err-perfil')).toHaveTextContent('-')
     expect(conteo.profiles).toBe(2)
+  })
+
+  it('sin las columnas del euro (migración sin correr) relee sin ellas y no ofrece euros', async () => {
+    primerFalloPerfil = 'column profiles.tipo_cambio_eur does not exist'
+    render(<SesionProvider userId="u1" email="k@test.gt"><Sonda /></SesionProvider>)
+    await waitFor(() => expect(screen.getByTestId('nombre')).toHaveTextContent('Kenneth'))
+    expect(screen.getByTestId('err-perfil')).toHaveTextContent('-')
+    expect(screen.getByTestId('tipos')).toHaveTextContent(/^GTQ,USD$/)
+    expect(conteo.profiles).toBe(2)
+  })
+
+  it('con el tipo del euro en el perfil, el mapa trae EUR y el total convierte', async () => {
+    filasPorTabla.profiles = [{
+      nombre: 'Kenneth', moneda: 'GTQ', locale: 'es-GT', zona_horaria: 'America/Guatemala',
+      tipo_cambio_usd: 775, tipo_cambio_actualizado_at: null, tipo_cambio_eur: 890, tipo_cambio_eur_actualizado_at: null,
+    }]
+    filasPorTabla.cuentas = [
+      { id: 'c1', nombre: 'BI Ahorros', tipo: 'ahorro', saldo: 150000, color: '#4ade80', activa: true, moneda: 'GTQ' },
+      { id: 'c2', nombre: 'Euros', tipo: 'efectivo', saldo: 10000, color: '#fb923c', activa: true, moneda: 'EUR' },
+    ]
+    render(<SesionProvider userId="u1" email="k@test.gt"><Sonda /></SesionProvider>)
+    await waitFor(() => expect(screen.getByTestId('tipos')).toHaveTextContent(/^EUR,GTQ,USD$/))
+    // Q1,500 + €100 a Q8.90.
+    await waitFor(() => expect(screen.getByTestId('patrimonio')).toHaveTextContent('239000'))
   })
 
   it('el acento guardado en el perfil se aplica al cargar', async () => {

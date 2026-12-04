@@ -1,4 +1,5 @@
 import { PERFIL_DEFAULT, type Perfil, type Sesion } from '../context/sesion'
+import { tiposCambioDe } from '../lib/finanzas'
 
 /**
  * Sesión de mentira para probar hooks que solo LEEN del contexto.
@@ -19,15 +20,17 @@ const noImplementado = async (): Promise<never> => {
 
 export function sesionFalsa(perfil: Partial<Perfil> = {}, errorPerfil: string | null = null): Sesion {
   const nada = async () => {}
+  const completo = { ...PERFIL_DEFAULT, ...perfil }
   return {
     userId: 'u1',
     email: 'k@test.gt',
-    perfil: { ...PERFIL_DEFAULT, ...perfil },
+    perfil: completo,
     cuentas: [],
     totalPatrimonio: 0,
     monedasCuentas: {},
     monedaCuentasDisponible: true,
-    tiposCambio: { USD: 775, GTQ: 100 },
+    // Del perfil, como en el provider: con `tipo_cambio_eur` trae euros.
+    tiposCambio: tiposCambioDe(completo),
     categoriasGasto: [],
     categoriasIngreso: [],
     coloresCategorias: {},
