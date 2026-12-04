@@ -1,6 +1,8 @@
 import { useCallback, useMemo } from 'react'
 import { useSesion } from '../context/sesion'
-import { aMonedaBase, monedaISO, simboloMoneda, txnsEnMonedaBase, type MonedaCuenta } from '../lib/finanzas'
+import {
+  aMonedaBase, monedaISO, simboloMoneda, txnsEnMonedaBase, UNIDAD_MONEDA, type MonedaCuenta,
+} from '../lib/finanzas'
 
 /**
  * Las monedas de las cuentas, curriadas con la sesión: de qué moneda es un
@@ -10,7 +12,6 @@ import { aMonedaBase, monedaISO, simboloMoneda, txnsEnMonedaBase, type MonedaCue
  * Un movimiento sin cuenta es de tarjeta, y las tarjetas son en quetzales.
  */
 const NOMBRES: Record<string, string> = { GTQ: 'quetzales', USD: 'dólares', EUR: 'euros' }
-const UNIDADES: Record<Exclude<MonedaCuenta, 'GTQ'>, string> = { USD: 'US$1', EUR: '€1' }
 
 export function useMonedas() {
   const { monedasCuentas, perfil, tiposCambio, monedasDisponibles } = useSesion()
@@ -36,9 +37,9 @@ export function useMonedas() {
       return NOMBRES[iso] ?? iso
     },
     /** Lo que va junto al nombre de una cuenta en una lista: " (US$)", " (€)", o nada. */
-    sufijo: (moneda: MonedaCuenta) => (moneda === 'GTQ' ? '' : ` (${UNIDADES[moneda].slice(0, -1)})`),
+    sufijo: (moneda: MonedaCuenta) => (moneda === 'GTQ' ? '' : ` (${UNIDAD_MONEDA[moneda].slice(0, -1)})`),
     /** Una unidad, para citar un tipo de cambio: "US$1", "€1". */
-    unidad: (moneda: MonedaCuenta) => (moneda === 'GTQ' ? '' : UNIDADES[moneda]),
+    unidad: (moneda: MonedaCuenta) => (moneda === 'GTQ' ? '' : UNIDAD_MONEDA[moneda]),
     /**
      * Las monedas que se le pueden poner a una cuenta: la del perfil y las
      * extranjeras que la base admite (el euro, solo con su migración). No

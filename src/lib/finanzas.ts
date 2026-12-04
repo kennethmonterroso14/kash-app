@@ -614,6 +614,9 @@ export const MONEDAS_EXTRANJERAS = ['USD', 'EUR'] as const
 export type MonedaExtranjera = typeof MONEDAS_EXTRANJERAS[number]
 export type MonedaCuenta = 'GTQ' | MonedaExtranjera
 
+/** Una unidad de cada moneda extranjera, para citar un tipo de cambio: "Q7.75 por US$1". */
+export const UNIDAD_MONEDA: Record<MonedaExtranjera, string> = { USD: 'US$1', EUR: '€1' }
+
 /** `cuentas.moneda` como llega de la base (o de una IA): lo que no es extranjera es la del perfil. */
 export const comoMonedaCuenta = (moneda: unknown): MonedaCuenta =>
   (MONEDAS_EXTRANJERAS as readonly unknown[]).includes(moneda) ? moneda as MonedaExtranjera : 'GTQ'
