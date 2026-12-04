@@ -20,7 +20,7 @@ npm run test:sql                 # triggers y RPCs contra un PostgreSQL local (v
 are missing, so `npm run dev` needs `.env.local` (copy `.env.example`). `npm run build` and
 `npm test` do not.
 
-State of the checks on a clean tree: `build`, `test` (394 tests) and `lint` (0 problems) all pass.
+State of the checks on a clean tree: `build`, `test` (409 tests) and `lint` (0 problems) all pass.
 `npm run test:sql` is separate — it needs a local PostgreSQL, so it is not part of `npm test`.
 Keep it that way — a red check now means your change broke it.
 
@@ -47,7 +47,8 @@ layer. Deployed on Vercel with SPA rewrites (`vercel.json`, which keeps `/api/*`
   `categorizar_pago()`, never a plain UPDATE — on a `gasto_tc` a plain UPDATE makes `trg_deuda_tc`
   re-apply the charge to the open cycle even after its cycle closed. The RPC also converts the
   amount to the destination's currency when the text carries one (`leerMonedaImporte`: "US$20.00",
-  "Q45.00"; a bare "$" is resolved by the profile). See `docs/APPLE_PAY.md`.
+  "€15,00", "Q45.00"; a bare "$" is resolved by the profile), between the dollar, the euro and the
+  profile currency. See `docs/APPLE_PAY.md`.
 
 Two constraints that break only in production: relative imports under `api/` carry an explicit
 `.js` (Vercel runs it as unbundled Node ESM), and `api/` may import only dependency-free modules
@@ -160,8 +161,8 @@ DELETE or UPDATE cannot reverse it. The trigger is BEFORE precisely so it can wr
 
 - `formatMoneda(centavos, { moneda, locale })` in `finanzas.ts` is **pure and does not read the
   context** — that is deliberate, it is what keeps it testable. `useMoneda()` currys it with the
-  profile (`fmt(x)`, or `fmt(x, moneda)` with the `moneda` of an account or investment — only
-  `'USD'` changes the format, see **USD** below). It returns `'—'` when the profile failed to load rather than
+  profile (`fmt(x)`, or `fmt(x, moneda)` with the `moneda` of an account or investment — `'GTQ'`
+  is the profile's, any other code formats as itself, see **Other currencies** below). It returns `'—'` when the profile failed to load rather than
   formatting with a guessed currency. **There is no `formatQ` any more** — it was retired once the
   last call site migrated, so nothing can hardcode quetzales by accident. `calcDisponibleReal`
   takes the money options too, because one of its three warnings quotes an amount.
@@ -181,13 +182,26 @@ out of the timezone, so changing a user's zone moves which transactions land in 
 Read `categoriasGasto` / `categoriasIngreso` / `coloresCategorias` from the hook — importing the
 constants directly in a page silently drops the user's own categories.
 
-**USD**: `cuentas` and `inversiones` both carry `moneda: 'GTQ' | 'USD'`, and `'GTQ'` there means
-*the profile's currency*, not quetzales literally — `monedaISO` translates it; never hand the column
-straight to `formatMoneda` / `simboloMoneda`. An account's balance **and every movement of it** are
-in its currency (the saldo trigger never looks at currency). `profiles.tipo_cambio_usd` is
-*centavos of the profile currency per 1 USD* (`775` = Q7.75, `check > 0`): **one rate for the whole
-app**, written only by `useTipoCambio` (by hand, or "Usar el tipo de cambio de hoy"), reachable from
-the `BotonTipoCambio` chip in Cuentas and Inversiones.
+**Other currencies (USD, EUR)**: `cuentas.moneda` is `'GTQ' | 'USD' | 'EUR'` and
+`inversiones.moneda` is `'GTQ' | 'USD'`; `'GTQ'` there means *the profile's currency*, not quetzales
+literally — `monedaISO` translates it; never hand the column straight to `formatMoneda` /
+`simboloMoneda`. An account's balance **and every movement of it** are in its currency (the saldo
+trigger never looks at currency). **One rate per foreign currency for the whole app**, on the
+profile: `tipo_cambio_usd` and `tipo_cambio_eur`, *centavos of the profile currency per unit*
+(`775` = Q7.75 per US$1, `check > 0`), each with its `…_actualizado_at`. They are written only by
+`useTipoCambio(moneda)` (by hand, or "Usar el tipo de cambio de hoy", which divides the dollar
+table for the euro), reachable from a `BotonTipoCambio moneda=…` chip — one per currency in use in
+Cuentas, the dollar's in Inversiones.
+
+The client never passes a bare rate around: `tiposCambioDe(perfil)` builds a `TiposCambio` map
+(`{ USD: 775, EUR: 890, GTQ: 100 }`, the profile currency at 100) that the session exposes as
+`tiposCambio`, and `aMonedaBase` / `convertirMoneda` / `calcTotalCuentas` / `txnsEnMonedaBase` take
+it. Between two foreign currencies the conversion goes through the profile currency with **one
+rounding** (`round(c × tasa(de) / tasa(a))`), here and in the RPC. A currency without a rate
+**throws** rather than summing unconverted, which is why the euro has a default rate (Q8.90,
+unverified) like the dollar: the accounts can load before the profile. Whether the database
+*accepts* a currency is a separate fact, `monedasDisponibles` in the session (the euro only with its
+migration), and that is what the account sheet offers.
 
 The rule is **what sums converts, what displays keeps its currency.** The provider's
 `totalPatrimonio` is `calcTotalCuentas` (converted), and month stats, the 6-month chart, budgets
@@ -201,7 +215,9 @@ sum to zero. Changing an account's currency **relabels, it does not convert**.
 
 Without migration `20261014000000_cuentas_moneda.sql` the column doesn't exist: `useCuentas`
 re-reads without it and `monedaCuentasDisponible` is false (the selector hides), the MCP falls back
-the same way, and `/api/atajo` falls back to the 4-argument RPC.
+the same way, and `/api/atajo` falls back to the 4-argument RPC. Without
+`20261204000000_cuentas_euros.sql` the provider re-reads the profile without the euro's columns (its
+optional groups work like `acento`'s), `monedasDisponibles` leaves EUR out, and the MCP refuses it.
 
 **Recurring payments**: `useAutoApplyPagos` runs once per session per user, keyed by a `useRef` on
 the user id. It is mounted by `<AutoAplicarPagos>` **inside** the provider, not from `App.tsx`,
@@ -283,7 +299,9 @@ commit per task.
   `chrome` < `hoja`, lightest to heaviest). Never stack a light material on another light one.
   The chrome in `Layout` is a floating glass layer with the page scrolling *under* it — if the
   scroll container moves back into `<main>`, the blur has nothing behind it and reads as flat
-  color. `prefers-reduced-transparency`, `prefers-contrast` and `prefers-reduced-motion` each have
+  color. A material's `backdrop-filter` also makes it the containing block of any `fixed`
+  descendant, which is why `Hoja` portals itself to `<body>`: opened from a chip inside a glass card
+  it was clipped to the card. `prefers-reduced-transparency`, `prefers-contrast` and `prefers-reduced-motion` each have
   a fallback at the bottom of `index.css`; a new material has to be added to those three lists.
 - **Press feedback is on `:active`, never on `click`.** `index.css` dims every
   `button`/`a`/`[role=button]` on press globally (it replaces the tap highlight that was removed);

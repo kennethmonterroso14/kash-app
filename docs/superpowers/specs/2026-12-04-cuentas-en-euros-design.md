@@ -17,7 +17,7 @@ Resumen con su tipo de cambio, que se actualiza desde la API o a mano.
   moneda del perfil vale 100, o sea no se convierte. `aMonedaBase`, `convertirMoneda`,
   `calcTotalCuentas` y `txnsEnMonedaBase` reciben el mapa en lugar de un número. Entre dos monedas
   extranjeras se pasa por la del perfil con **un solo redondeo**: `round(c × tasa(de) / tasa(a))`.
-  Lo arma `tiposCambioDe(perfil)`, y sin la columna del euro el mapa no trae `EUR`.
+  Lo arma `tiposCambioDe(perfil)`. Si la base admite euros lo dice aparte `monedasDisponibles`.
 - `monedaISO`: `'GTQ'` (o nada) es la moneda del perfil; cualquier otra es ella misma.
 - **Las inversiones siguen en quetzales o dólares**: no se pidió, y su conversión usa
   `usdToGTQ`, que no cambia.
@@ -37,17 +37,34 @@ Resumen con su tipo de cambio, que se actualiza desde la API o a mano.
 
 ## Sin la migración
 
-El perfil se relee sin las columnas del euro (como `acento`): el mapa no trae `EUR` y la hoja no
-ofrece euros. El conector hace lo mismo y responde que las cuentas en euros no están disponibles.
+El perfil se relee sin las columnas del euro (como `acento`): `monedasDisponibles` deja fuera
+`EUR` y la hoja no ofrece euros. El conector hace lo mismo y responde que las cuentas en euros no
+están disponibles.
 
 ## Plan
 
-- [ ] `finanzas.ts`: `TiposCambio`, `tiposCambioDe`, conversiones con el mapa, `comoMonedaCuenta`;
+- [x] `finanzas.ts`: `TiposCambio`, `tiposCambioDe`, conversiones con el mapa, `comoMonedaCuenta`;
       tests.
-- [ ] Migración `20261204000000_cuentas_euros.sql` + schema + `supabase/tests/cuentas_euros.sql`.
-- [ ] Sesión: perfil con el euro (relee sin sus columnas), `tiposCambio`, `useMonedas`,
+- [x] Migración `20261204000000_cuentas_euros.sql` + schema + `supabase/tests/cuentas_euros.sql`.
+- [x] Sesión: perfil con el euro (relee sin sus columnas), `tiposCambio`, `useMonedas`,
       `useCuentas`; tests.
-- [ ] Tipo de cambio por moneda: `useTipoCambio(moneda)`, `ModalTipoCambio`, `BotonTipoCambio`.
-- [ ] Pantallas: Cuentas, Resumen, hoja de cuenta, transferencias, pago de tarjeta, listas.
-- [ ] Conector MCP y tests.
-- [ ] CLAUDE.md, MCP.md, APPLE_PAY.md, privacidad.
+- [x] Tipo de cambio por moneda: `useTipoCambio(moneda)`, `ModalTipoCambio`, `BotonTipoCambio`.
+- [x] Pantallas: Cuentas, Resumen, hoja de cuenta, transferencias, pago de tarjeta, listas.
+- [x] Conector MCP y tests.
+- [x] CLAUDE.md, MCP.md, APPLE_PAY.md, privacidad.
+
+## Decisiones tomadas al implementar
+
+- **El euro tiene tipo por defecto en el perfil, como el dólar**, y "la base admite euros" va
+  aparte, en `monedasDisponibles`. La primera versión usaba un tipo nulo para decir "sin la
+  migración", y las capturas lo hicieron caer: si las cuentas llegaban antes que el perfil, una
+  cuenta en euros no tenía tipo y el total lanzaba en render. Un test del provider lo cubre.
+- **`Hoja` se monta en `<body>`.** La cápsula del tipo de cambio vive dentro de la tarjeta de
+  vidrio de Cuentas, y un `backdrop-filter` vuelve a la tarjeta el bloque contenedor de lo `fixed`:
+  la hoja se abría encajada y cortada. Ya pasaba con la del dólar (PR #17).
+- **`obtener_contexto` da `tipos_cambio` por moneda** (`{ USD: { valor, texto } }`) en lugar de
+  `tipo_cambio_usd` / `tipo_cambio_texto`: con dos monedas, el par suelto no escala.
+- **La migración se prueba sobre el estado de producción**: el test deja el check sin euros y el
+  perfil sin sus columnas antes de correrla, porque el esquema nuevo ya los trae y no probaría que
+  los amplía.
+

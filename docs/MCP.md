@@ -51,7 +51,7 @@ no está activado; si falla el registro, falta el paso 3.
 | `resumen_mes` | — | Ingresos, gastos, neto, % de ahorro, gasto por categoría (`calcEstadisticasMes`), con lo de cuentas en dólares convertido. |
 | `registrar_movimientos` | sí | Hasta 100 ingresos/gastos. Todo o nada; omite duplicados por defecto. |
 | `transferir` | sí | Dos patas `ajuste` / `Transferencia`, como la app. Entre monedas, lo que llega se convierte o se indica (`monto_recibido`). |
-| `crear_cuenta` | sí | `crearCuentaConSaldoEn`, con la misma compensación que `ModalCuenta`. Opcional `moneda: "USD"`. |
+| `crear_cuenta` | sí | `crearCuentaConSaldoEn`, con la misma compensación que `ModalCuenta`. Opcional `moneda: "USD"` o `"EUR"`. |
 | `fijar_saldo_cuenta` | sí | Pone el saldo real registrando la diferencia (como "Cambiar saldo"). |
 | `editar_movimiento` | con permiso | Descripción, fecha, notas; en ingresos/gastos también monto y categoría. |
 | `borrar_movimientos` | con permiso | Hasta 50 por id, todo o nada. |
@@ -63,9 +63,11 @@ no está activado; si falla el registro, falta el paso 3.
 (`gasto_tc`/`pago_tc`).
 
 **Monedas.** Cada monto de una cuenta va y viene en la moneda de ESA cuenta (`moneda` en cada
-cuenta y movimiento); los totales y el resumen convierten las cuentas en dólares con
-`profiles.tipo_cambio_usd`, igual que la app. Sin la migración `20261014000000_cuentas_moneda.sql`
-todo sigue en la moneda del perfil y pedir una cuenta en dólares responde que no está disponible.
+cuenta y movimiento: la del perfil, `USD` o `EUR`); los totales y el resumen convierten las cuentas
+en otra moneda con los tipos del perfil (`tipo_cambio_usd`, `tipo_cambio_eur`), igual que la app, y
+`obtener_contexto` los da en `tipos_cambio`. Sin la migración `20261014000000_cuentas_moneda.sql`
+todo sigue en la moneda del perfil y pedir otra moneda responde que no está disponible; sin
+`20261204000000_cuentas_euros.sql`, lo mismo con los euros.
 
 ## Seguridad: lo que hay que saber
 
