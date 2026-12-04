@@ -1,4 +1,5 @@
 import { useCallback, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
   animate,
   AnimatePresence,
@@ -60,6 +61,13 @@ interface Props {
  * que el gesto va a descartar y no a mover. Se multiplica con el fundido de
  * entrada porque son dos capas anidadas, no dos escritores del mismo valor.
  *
+ * **Se monta en `<body>` con un portal.** Es `fixed`, y un ancestro con
+ * `backdrop-filter` —cualquier `vidrio-*`— se vuelve el bloque contenedor de lo
+ * fijo: abierta desde la cápsula del tipo de cambio, que vive dentro de la
+ * tarjeta de vidrio de Cuentas, la hoja quedaba encajada en la tarjeta y cortada
+ * arriba. El portal no cambia el árbol de React: el contexto y los eventos
+ * siguen llegando como antes.
+ *
  * **Lo que NO se anima:** cuando un formulario guarda bien, el modal llama al
  * `onCerrar` de la página y desmonta de golpe. La hoja no puede interceptar esa
  * llamada — le llega al padre, no a ella — y hacerlo costaría convertir los
@@ -102,7 +110,7 @@ export default function Hoja({ titulo, onCerrar, children }: Props) {
     animate(y, 0, { ...RESORTE_HOJA, velocity: info.velocity.y })
   }
 
-  return (
+  return createPortal(
     <AnimatePresence onExitComplete={onCerrar}>
       {visible && (
         <motion.div
@@ -183,6 +191,7 @@ export default function Hoja({ titulo, onCerrar, children }: Props) {
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   )
 }

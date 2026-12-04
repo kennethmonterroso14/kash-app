@@ -16,8 +16,11 @@ import Dialogo from './Dialogo'
  * termina en el acto, pero sigue siendo un tick después del evento.
  */
 
-/** El scrim es su propia capa desde que la opacidad la escribe el arrastre. */
-const scrim = (c: HTMLElement) => c.querySelector('.scrim') as HTMLElement
+/**
+ * El scrim es su propia capa desde que la opacidad la escribe el arrastre. Se
+ * busca en el documento: la hoja se monta en <body> con un portal.
+ */
+const scrim = () => document.querySelector('.scrim') as HTMLElement
 
 afterEach(() => cleanup())
 
@@ -31,15 +34,23 @@ describe('Hoja', () => {
 
   it('cierra tocando el scrim, y no tocando dentro', async () => {
     const onCerrar = vi.fn()
-    const { container } = render(
-      <Hoja titulo="Nueva cuenta" onCerrar={onCerrar}><p>contenido</p></Hoja>,
-    )
+    render(<Hoja titulo="Nueva cuenta" onCerrar={onCerrar}><p>contenido</p></Hoja>)
     // La hoja es hermana del scrim, no su hija: un clic dentro no burbujea
     // por el scrim, así que no hace falta comparar target con currentTarget.
     fireEvent.click(screen.getByText('contenido'))
     expect(onCerrar).not.toHaveBeenCalled()
-    fireEvent.click(scrim(container))
+    fireEvent.click(scrim())
     await waitFor(() => expect(onCerrar).toHaveBeenCalledTimes(1))
+  })
+
+  it('se monta en <body>, no dentro de quien la abre', () => {
+    // Dentro de una tarjeta de vidrio (backdrop-filter) lo `fixed` se posiciona
+    // contra la tarjeta: la hoja del tipo de cambio quedaba cortada en Cuentas.
+    const { container } = render(
+      <div className="vidrio-panel"><Hoja titulo="Tipo de cambio" onCerrar={() => {}}><p>contenido</p></Hoja></div>,
+    )
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(screen.getByRole('dialog').parentElement?.parentElement).toBe(document.body)
   })
 
   it('cierra con Escape', async () => {
@@ -92,10 +103,8 @@ describe('Hoja', () => {
 describe('Dialogo', () => {
   it('NO cierra tocando el scrim', () => {
     const onCerrar = vi.fn()
-    const { container } = render(
-      <Dialogo titulo="¿Cerrar ciclo?" onCerrar={onCerrar}><p>seguro</p></Dialogo>,
-    )
-    fireEvent.click(scrim(container))
+    render(<Dialogo titulo="¿Cerrar ciclo?" onCerrar={onCerrar}><p>seguro</p></Dialogo>)
+    fireEvent.click(scrim())
     expect(onCerrar).not.toHaveBeenCalled()
   })
 
