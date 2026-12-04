@@ -85,9 +85,16 @@ describe('manejarAtajo', () => {
     expect(d.registrar).toHaveBeenCalledWith(hashClave('mi-clave'), 2000, 'Netflix', 'Visa', 'USD')
   })
 
-  it('una moneda que no se puede convertir queda tal cual, y lo avisa', async () => {
-    const r = await manejarAtajo(post({ monto: '15,00 €', comercio: 'Zara', tarjeta: 'Visa' }), deps({ ...registrado, moneda_importe: 'EUR' }))
-    expect(await r.text()).toMatch(/Ojo: venía en EUR y se registró sin convertir/)
+  it('en euros también muestra lo pagado y lo registrado', async () => {
+    const d = deps({ ...registrado, centavos: 13350, centavos_original: 1500, moneda_original: 'EUR', moneda_importe: 'EUR' })
+    const r = await manejarAtajo(post({ monto: '15,00 €', comercio: 'Zara', tarjeta: 'Visa' }), d)
+    expect(await r.text()).toBe('Vorta ✓ €15.00 → Q133.50 · Supermercado · BAC Débito')
+    expect(d.registrar).toHaveBeenCalledWith(hashClave('mi-clave'), 1500, 'Zara', 'Visa', 'EUR')
+  })
+
+  it('una moneda sin tipo de cambio queda tal cual, y lo avisa', async () => {
+    const r = await manejarAtajo(post({ monto: 'MX$150.00', comercio: 'Oxxo', tarjeta: 'Visa' }), deps({ ...registrado, moneda_importe: 'MXN' }))
+    expect(await r.text()).toMatch(/Ojo: venía en MXN y se registró sin convertir/)
     const igual = await manejarAtajo(post({ monto: 'Q45', comercio: 'x', tarjeta: 't' }), deps({ ...registrado, moneda_importe: 'GTQ' }))
     expect(await igual.text()).not.toMatch(/Ojo/)
   })

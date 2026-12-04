@@ -37,12 +37,14 @@ interface Props {
 
 export default function ModalCuenta({ cuenta, onCerrar }: Props) {
   const { userId, refrescar, actualizarCuenta, eliminarCuenta, monedaCuentasDisponible } = useSesion()
-  const { simbolo: simboloDe, nombre: nombreMoneda, ofrecerDolares } = useMonedas()
+  const { simbolo: simboloDe, nombre: nombreMoneda, monedasCuenta } = useMonedas()
   const mayuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
-  const monedas: { id: MonedaCuenta; etiqueta: string }[] = [
-    { id: 'GTQ', etiqueta: mayuscula(nombreMoneda('GTQ')) },
-    { id: 'USD', etiqueta: 'Dólares' },
-  ]
+  // Las que se ofrecen, más la que la cuenta ya tiene aunque hoy no se ofrezca
+  // (por ejemplo, en dólares con el perfil en dólares): para poder devolverla.
+  const opciones: MonedaCuenta[] = cuenta && !monedasCuenta.includes(cuenta.moneda)
+    ? [...monedasCuenta, cuenta.moneda]
+    : monedasCuenta
+  const monedas = opciones.map(id => ({ id, etiqueta: mayuscula(nombreMoneda(id)) }))
   const fechas = useFechas()
   const fmt = useMoneda()
   const editando = !!cuenta
@@ -126,9 +128,8 @@ export default function ModalCuenta({ cuenta, onCerrar }: Props) {
         </div>
 
         {/* Sin la columna en la base no se ofrece: todo es la moneda del perfil.
-            Tampoco si esa moneda ya es el dólar. Una cuenta que ya es en
-            dólares sí lo muestra, para poder devolverla. */}
-        {monedaCuentasDisponible && (ofrecerDolares || cuenta?.moneda === 'USD') && (
+            Con una sola opción (perfil en dólares, base sin euros) tampoco. */}
+        {monedaCuentasDisponible && monedas.length > 1 && (
           <div>
             <p className="text-textDim text-xs mb-2 tracking-micro">Moneda</p>
             <div role="radiogroup" aria-label="Moneda de la cuenta" className="flex gap-1 bg-vidrio-relleno rounded-full p-1">

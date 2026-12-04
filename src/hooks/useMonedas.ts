@@ -1,6 +1,8 @@
 import { useCallback, useMemo } from 'react'
 import { useSesion } from '../context/sesion'
-import { aMonedaBase, monedaISO, simboloMoneda, txnsEnMonedaBase, type MonedaCuenta } from '../lib/finanzas'
+import {
+  aMonedaBase, monedaISO, simboloMoneda, txnsEnMonedaBase, UNIDAD_MONEDA, type MonedaCuenta,
+} from '../lib/finanzas'
 
 /**
  * Las monedas de las cuentas, curriadas con la sesión: de qué moneda es un
@@ -9,9 +11,10 @@ import { aMonedaBase, monedaISO, simboloMoneda, txnsEnMonedaBase, type MonedaCue
  *
  * Un movimiento sin cuenta es de tarjeta, y las tarjetas son en quetzales.
  */
+const NOMBRES: Record<string, string> = { GTQ: 'quetzales', USD: 'dólares', EUR: 'euros' }
+
 export function useMonedas() {
-  const { monedasCuentas, perfil } = useSesion()
-  const tipoCambioUSD = perfil.tipo_cambio_usd
+  const { monedasCuentas, perfil, tiposCambio, monedasDisponibles } = useSesion()
 
   const monedaDe = useCallback(
     (cuentaId: string | null | undefined): MonedaCuenta => (cuentaId && monedasCuentas[cuentaId]) || 'GTQ',
@@ -19,24 +22,30 @@ export function useMonedas() {
   )
 
   return useMemo(() => ({
-    tipoCambioUSD,
     monedaDe,
-    enBase: (centavos: number, moneda: string | null | undefined) => aMonedaBase(centavos, moneda, tipoCambioUSD),
+    tiposCambio,
+    enBase: (centavos: number, moneda: string | null | undefined) => aMonedaBase(centavos, moneda, tiposCambio),
     txnsEnBase: <T extends { cantidad: number; cuenta_id?: string | null }>(txns: T[]) =>
-      txnsEnMonedaBase(txns, monedaDe, tipoCambioUSD),
+      txnsEnMonedaBase(txns, monedaDe, tiposCambio),
     /** El símbolo para la etiqueta de un campo de monto en esa moneda ("Q", "US$"…). */
     simbolo: (moneda: MonedaCuenta) => simboloMoneda({ moneda: monedaISO(moneda, perfil.moneda), locale: perfil.locale }),
     /** El código ISO, para exportar: 'GTQ' es la moneda del perfil. */
     iso: (moneda: MonedaCuenta) => monedaISO(moneda, perfil.moneda),
-    /** Para el texto: "dólares", "quetzales", o el código si el perfil es de otra moneda. */
+    /** Para el texto: "dólares", "euros", "quetzales", o el código si el perfil es de otra moneda. */
     nombre: (moneda: MonedaCuenta) => {
       const iso = monedaISO(moneda, perfil.moneda)
-      return iso === 'USD' ? 'dólares' : iso === 'GTQ' ? 'quetzales' : iso
+      return NOMBRES[iso] ?? iso
     },
+    /** Lo que va junto al nombre de una cuenta en una lista: " (US$)", " (€)", o nada. */
+    sufijo: (moneda: MonedaCuenta) => (moneda === 'GTQ' ? '' : ` (${UNIDAD_MONEDA[moneda].slice(0, -1)})`),
+    /** Una unidad, para citar un tipo de cambio: "US$1", "€1". */
+    unidad: (moneda: MonedaCuenta) => (moneda === 'GTQ' ? '' : UNIDAD_MONEDA[moneda]),
     /**
-     * Si tiene sentido marcar una cuenta en dólares: no cuando la moneda del
-     * perfil ya es el dólar (convertiría US$ a US$ con el tipo de cambio).
+     * Las monedas que se le pueden poner a una cuenta: la del perfil y las
+     * extranjeras que la base admite (el euro, solo con su migración). No
+     * repite la del perfil: con el perfil en dólares, "en dólares" sería
+     * convertir US$ a US$.
      */
-    ofrecerDolares: perfil.moneda !== 'USD',
-  }), [tipoCambioUSD, monedaDe, perfil.moneda, perfil.locale])
+    monedasCuenta: ['GTQ', ...monedasDisponibles.filter(m => m !== perfil.moneda)] as MonedaCuenta[],
+  }), [tiposCambio, monedasDisponibles, monedaDe, perfil.moneda, perfil.locale])
 }

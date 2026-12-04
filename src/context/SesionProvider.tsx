@@ -4,9 +4,20 @@ import { useCuentas } from '../hooks/useCuentas'
 import { useCategorias } from '../hooks/useCategorias'
 import { useTarjetas } from '../hooks/useTarjetas'
 import { zonaValida } from '../lib/constants'
-import { calcTotalCuentas } from '../lib/finanzas'
+import { calcTotalCuentas, MONEDAS_EXTRANJERAS, tiposCambioDe } from '../lib/finanzas'
 import { aplicarAcento, esAcentoValido } from '../lib/acento'
 import { SesionCtx, PERFIL_DEFAULT, type Perfil, type Sesion } from './sesion'
+
+/**
+ * Columnas del perfil que una base puede no tener todavía, por grupo (una
+ * migración cada uno). Sin ellas el perfil carga igual: no tumban la moneda ni
+ * la zona, que de eso depende todo lo demás.
+ *   · `acento`: cosmético; sin él el acento queda solo en este dispositivo.
+ *   · el tipo del euro: sin él no se ofrecen cuentas en euros.
+ */
+const GRUPO_EURO = ['tipo_cambio_eur', 'tipo_cambio_eur_actualizado_at']
+const OPCIONALES = [['acento'], GRUPO_EURO]
+type ColumnaOpcional = 'acento' | 'tipo_cambio_eur' | 'tipo_cambio_eur_actualizado_at'
 
 export function SesionProvider(
   { userId, email, children }: { userId: string; email: string | null; children: ReactNode },
@@ -15,6 +26,8 @@ export function SesionProvider(
   const [perfil, setPerfil] = useState<Perfil>(PERFIL_DEFAULT)
   const [perfilCargando, setPerfilCargando] = useState(true)
   const [perfilError, setPerfilError] = useState<string | null>(null)
+  // Si la base trajo las columnas del euro, o sea si tiene su migración.
+  const [euroEnBase, setEuroEnBase] = useState(false)
   const genRef = useRef(0)
 
   // Generación de transacciones: la incrementa cualquier escritura y los hooks
@@ -36,16 +49,24 @@ export function SesionProvider(
     const columnas = 'nombre, moneda, locale, zona_horaria, tipo_cambio_usd, tipo_cambio_actualizado_at'
     // Con la lista de columnas armada en runtime supabase-js no puede inferir
     // la fila, así que se tipa acá: son las columnas de `Perfil`.
-    const leer = async (cols: string) => {
-      const r = await supabase.from('profiles').select(cols).eq('user_id', userId).maybeSingle()
-      return { data: r.data as (Omit<Perfil, 'acento'> & { acento?: string | null }) | null, error: r.error }
+    const leer = async (grupos: string[][]) => {
+      const r = await supabase.from('profiles').select([columnas, ...grupos.flat()].join(', '))
+        .eq('user_id', userId).maybeSingle()
+      return {
+        data: r.data as (Omit<Perfil, ColumnaOpcional> & Partial<Pick<Perfil, ColumnaOpcional>>) | null,
+        error: r.error,
+      }
     }
-    let { data, error } = await leer(`${columnas}, acento`)
-    // `acento` es la única columna opcional: es cosmética, y una base sin su
-    // migración no tiene por qué tumbar el perfil entero (moneda, zona). Sin
-    // ella se relee sin la columna y el acento queda solo en este dispositivo.
-    if (error && /acento/.test(error.message)) {
-      ({ data, error } = await leer(columnas))
+    // Si falla por una columna opcional, se relee sin su grupo (y así con la
+    // siguiente): lo que falte queda en su valor de PERFIL_DEFAULT.
+    let grupos = OPCIONALES
+    let { data, error } = await leer(grupos)
+    while (error) {
+      const mensaje = error.message
+      const falta = grupos.find(g => g.some(c => mensaje.includes(c)))
+      if (!falta) break
+      grupos = grupos.filter(g => g !== falta)
+      ;({ data, error } = await leer(grupos))
     }
     if (gen !== genRef.current) return
     if (error) {
@@ -68,6 +89,7 @@ export function SesionProvider(
       setPerfilError(`Tu zona horaria (${data.zona_horaria}) no es válida. Corrígela antes de seguir.`)
     } else {
       setPerfilError(null)
+      setEuroEnBase(grupos.includes(GRUPO_EURO))
       const leido = { ...PERFIL_DEFAULT, ...(data ?? {}) }
       setPerfil(leido)
       // El acento del perfil gana al de este dispositivo: es el que se eligió
@@ -119,16 +141,24 @@ export function SesionProvider(
     [tarjetas, invalidarTxns],
   )
 
+  // Cambia solo si cambia un tipo de cambio o la moneda del perfil: guardar uno
+  // nuevo (useTipoCambio) refresca el perfil y todo lo convertido se recalcula.
+  const tiposCambio = useMemo(() => tiposCambioDe(perfil), [perfil])
+  const monedasDisponibles = useMemo(
+    () => (cuentas.monedaDisponible ? MONEDAS_EXTRANJERAS.filter(m => m !== 'EUR' || euroEnBase) : []),
+    [cuentas.monedaDisponible, euroEnBase],
+  )
+
   const valor = useMemo<Sesion>(() => ({
     userId,
     email,
     perfil,
     cuentas: cuentas.cuentas,
-    // Con el tipo de cambio del perfil: guardar uno nuevo (useTipoCambio)
-    // refresca el perfil y este total se recalcula solo.
-    totalPatrimonio: calcTotalCuentas(cuentas.cuentas, perfil.tipo_cambio_usd),
+    totalPatrimonio: calcTotalCuentas(cuentas.cuentas, tiposCambio),
     monedasCuentas: cuentas.monedas,
     monedaCuentasDisponible: cuentas.monedaDisponible,
+    tiposCambio,
+    monedasDisponibles,
     categoriasGasto: categorias.categoriasGasto,
     categoriasIngreso: categorias.categoriasIngreso,
     coloresCategorias: categorias.coloresCategorias,
@@ -171,7 +201,7 @@ export function SesionProvider(
     cerrarCiclo: tarjetas.cerrarCiclo,
     registrarCargo: registrarCargoTC,
     registrarPago: registrarPagoTC,
-  }), [userId, email, perfil, perfilCargando, perfilError, refrescarPerfil, cuentas, categorias, tarjetas, generacionTxns, invalidarTxns, registrarCargoTC, registrarPagoTC])
+  }), [userId, email, perfil, perfilCargando, perfilError, refrescarPerfil, cuentas, tiposCambio, monedasDisponibles, categorias, tarjetas, generacionTxns, invalidarTxns, registrarCargoTC, registrarPagoTC])
 
   return <SesionCtx.Provider value={valor}>{children}</SesionCtx.Provider>
 }

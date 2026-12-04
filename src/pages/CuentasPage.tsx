@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import Aviso from '../components/Aviso'
 import EstadoVacio from '../components/EstadoVacio'
 import AvatarCategoria from '../components/AvatarCategoria'
@@ -11,12 +11,13 @@ import { IconoEditar, IconoOjo } from '../components/iconos'
 import type { Cuenta } from '../hooks/useCuentas'
 import { useMoneda } from '../hooks/useMoneda'
 import { useMonedas } from '../hooks/useMonedas'
+import { MONEDAS_EXTRANJERAS } from '../lib/finanzas'
 import ModalAjusteSaldo from './cuentas/ModalAjusteSaldo'
 
 export default function CuentasPage() {
   const { cuentas, totalPatrimonio, cargando, error: errores } = useSesion()
   const fmt = useMoneda()
-  const { enBase } = useMonedas()
+  const { enBase, nombre } = useMonedas()
   // El mismo ojo que Resumen: ocultar en una pantalla oculta en las dos.
   const [oculto, alternarMontos] = useMontosOcultos()
   const cargandoCuentas = cargando.cuentas
@@ -26,9 +27,13 @@ export default function CuentasPage() {
   const [editando, setEditando] = useState<Cuenta | null>(null)
   const positivas = cuentas.filter(c => c.saldo > 0)
   const [ajustando, setAjustando] = useState<Cuenta | null>(null)
-  // Lo que hay en dólares, para decir de dónde sale la parte convertida del total.
-  const enDolares = cuentas.filter(c => c.moneda === 'USD')
-  const totalUSD = enDolares.reduce((s, c) => s + c.saldo, 0)
+  // Lo que hay en cada moneda extranjera, para decir de dónde sale la parte
+  // convertida del total.
+  const extranjeras = MONEDAS_EXTRANJERAS.flatMap(moneda => {
+    const de = cuentas.filter(c => c.moneda === moneda)
+    return de.length ? [{ moneda, total: de.reduce((s, c) => s + c.saldo, 0) }] : []
+  })
+  const convertido = extranjeras.reduce((s, x) => s + enBase(x.total, x.moneda), 0)
 
   return (
     <div className="max-w-lg mx-auto px-4 pt-4 pb-6 space-y-4">
@@ -69,16 +74,26 @@ export default function CuentasPage() {
             ))}
           </div>
         )}
-        {/* Las cuentas en dólares entran al total convertidas con el tipo de
-            cambio de Inversiones; acá se dice cuánto y con cuál, y se cambia. */}
-        {!error && enDolares.length > 0 && (
+        {/* Las cuentas en otra moneda entran al total convertidas con su tipo
+            de cambio (el del dólar es el de Inversiones); acá se dice cuánto y
+            con cuál, y se cambia. Una cápsula por moneda en uso. */}
+        {!error && extranjeras.length > 0 && (
           <div className="flex items-center justify-between gap-3 mt-4">
             <p className="text-textDim text-[13px] min-w-0">
               {oculto
-                ? 'Incluye cuentas en dólares, convertidas al tipo de cambio.'
-                : <>Incluye <span className="text-text tabular-nums">{fmt(totalUSD, 'USD')}</span> en dólares (≈ <span className="tabular-nums">{fmt(enBase(totalUSD, 'USD'))}</span>).</>}
+                ? `Incluye cuentas en ${extranjeras.map(x => nombre(x.moneda)).join(' y ')}, convertidas al tipo de cambio.`
+                : <>Incluye {extranjeras.map((x, i) => (
+                    <Fragment key={x.moneda}>
+                      {i > 0 && ' y '}
+                      <span className="text-text tabular-nums">{fmt(x.total, x.moneda)}</span> en {nombre(x.moneda)}
+                    </Fragment>
+                  ))} (≈ <span className="tabular-nums">{fmt(convertido)}</span>).</>}
             </p>
-            <BotonTipoCambio clase="shrink-0 h-9 px-3 text-[13px]" />
+            <div className="flex flex-col items-end gap-2 shrink-0">
+              {extranjeras.map(x => (
+                <BotonTipoCambio key={x.moneda} moneda={x.moneda} clase="h-9 px-3 text-[13px]" />
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -124,7 +139,7 @@ export default function CuentasPage() {
                     <IconoEditar size={13} className="text-textDim shrink-0" />
                   </span>
                   <span className="block text-textDim text-[13px]">
-                    <span className="capitalize">{c.tipo}</span>{c.moneda === 'USD' && ' · en dólares'}
+                    <span className="capitalize">{c.tipo}</span>{c.moneda !== 'GTQ' && ` · en ${nombre(c.moneda)}`}
                   </span>
                 </span>
               </button>

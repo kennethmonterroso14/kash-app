@@ -124,6 +124,17 @@ do $$ begin
   alter table profiles add constraint profiles_tipo_cambio_positivo check (tipo_cambio_usd > 0);
 exception when duplicate_object then null; end $$;
 
+-- El tipo de cambio del euro, igual que el del dólar: centavos de la moneda del
+-- perfil por €1. El default es un punto de partida SIN VERIFICAR (fecha nula):
+-- la app lo marca en ámbar hasta que la persona lo confirme o traiga el de hoy.
+-- Migración 20261204000000_cuentas_euros.sql.
+alter table profiles
+  add column if not exists tipo_cambio_eur bigint not null default 890,
+  add column if not exists tipo_cambio_eur_actualizado_at timestamptz;
+do $$ begin
+  alter table profiles add constraint profiles_tipo_cambio_eur_positivo check (tipo_cambio_eur > 0);
+exception when duplicate_object then null; end $$;
+
 -- Tarea 1.3.4 sobre una base que ya tenía profiles.
 alter table profiles
   add column if not exists locale       text not null default 'es-GT',
@@ -152,16 +163,18 @@ create table if not exists cuentas (
   created_at  timestamptz not null default now()
 );
 
--- Moneda de la cuenta (migración 20261014000000_cuentas_moneda.sql). El saldo y
--- TODOS los movimientos de la cuenta están en esta moneda; el trigger de saldo
--- no la mira. Lo que suma entre cuentas convierte con profiles.tipo_cambio_usd
--- (finanzas.ts: calcTotalCuentas, txnsEnMonedaBase). Misma convención que
--- inversiones.moneda: 'GTQ' es la moneda del perfil.
+-- Moneda de la cuenta (migraciones 20261014000000_cuentas_moneda.sql y
+-- 20261204000000_cuentas_euros.sql). El saldo y TODOS los movimientos de la
+-- cuenta están en esta moneda; el trigger de saldo no la mira. Lo que suma entre
+-- cuentas convierte con profiles.tipo_cambio_usd / tipo_cambio_eur (finanzas.ts:
+-- tiposCambioDe, calcTotalCuentas). Misma convención que inversiones.moneda:
+-- 'GTQ' es la moneda del perfil.
 alter table cuentas
   add column if not exists moneda text not null default 'GTQ';
-do $$ begin
-  alter table cuentas add constraint cuentas_moneda_check check (moneda in ('GTQ', 'USD'));
-exception when duplicate_object then null; end $$;
+-- Se reemplaza y no solo se agrega: sobre una base con el check anterior (solo
+-- GTQ y USD), un `add` con `duplicate_object` lo dejaría sin euros.
+alter table cuentas drop constraint if exists cuentas_moneda_check;
+alter table cuentas add constraint cuentas_moneda_check check (moneda in ('GTQ', 'USD', 'EUR'));
 
 -- ─── TARJETAS DE CRÉDITO (Fase 6) ─────────────────────────────────────
 -- `deuda_actual` y `deuda_ciclo_anterior` las mantiene el trigger
@@ -1421,8 +1434,8 @@ grant execute on function borrar_mi_cuenta() to authenticated;
 --
 --     El monto llega en centavos (la función de Vercel parsea "Q45.00") junto
 --     con su moneda si el texto la traía; si no es la de la cuenta destino se
---     convierte con profiles.tipo_cambio_usd. El texto de la respuesta lo arma
---     la función de Vercel a partir de `codigo`.
+--     convierte con los tipos del perfil (tipo_cambio_usd, tipo_cambio_eur). El
+--     texto de la respuesta lo arma la función de Vercel a partir de `codigo`.
 --
 --     Reglas:
 --       · tarjeta de Wallet sin asignar → no se registra; queda en la lista
@@ -1470,9 +1483,11 @@ declare
   v_pago       date;
   v_txn        uuid;
   v_centavos   bigint := p_centavos;   -- el monto ya en la moneda del destino
-  v_moneda_dest text;                  -- la columna: 'GTQ' (= la del perfil) o 'USD'
+  v_moneda_dest text;                  -- la columna: 'GTQ' (= la del perfil), 'USD' o 'EUR'
   v_iso_dest   text;                   -- la misma, como código ISO
   v_moneda_imp text;                   -- la del importe, como código ISO (o null)
+  v_tasa_imp   numeric;                -- centavos del perfil por 1 unidad del importe
+  v_tasa_dest  numeric;                -- ídem, de la moneda destino
   v_convertido boolean := false;
 begin
   if p_centavos is null or p_centavos <= 0 or p_centavos > 1000000000000 then
@@ -1486,7 +1501,7 @@ begin
     return jsonb_build_object('ok', false, 'codigo', 'clave_invalida');
   end if;
 
-  select moneda, locale, zona_horaria, tipo_cambio_usd into v_perfil from profiles where user_id = v_uid;
+  select moneda, locale, zona_horaria, tipo_cambio_usd, tipo_cambio_eur into v_perfil from profiles where user_id = v_uid;
   if not found then
     return jsonb_build_object('ok', false, 'codigo', 'sin_perfil');
   end if;
@@ -1521,22 +1536,27 @@ begin
   -- cuenta (o tarjeta) destino. Si difieren, se convierte con el tipo de
   -- cambio del perfil — el mismo que usa la app para sumar.
   v_moneda_dest := coalesce(case when v_map.cuenta_id is not null then v_map.cuenta_moneda else v_map.tc_moneda end, 'GTQ');
-  v_iso_dest := case when v_moneda_dest = 'USD' then 'USD' else v_perfil.moneda end;
+  v_iso_dest := case when v_moneda_dest in ('USD', 'EUR') then v_moneda_dest else v_perfil.moneda end;
   -- Un "$" a secas es dólares, salvo en un perfil cuya moneda también se
   -- escribe así (MONEDAS_SOPORTADAS): en México "$45.00" son pesos.
   v_moneda_imp := case when p_moneda = '$'
                        then case when v_perfil.moneda in ('MXN', 'DOP') then v_perfil.moneda else 'USD' end
                        else nullif(upper(btrim(p_moneda)), '') end;
-  -- Solo se convierte entre el dólar y la moneda del perfil: es el único tipo
-  -- de cambio que hay. Otra moneda (un pago en euros) se registra tal cual y
-  -- la respuesta lo dice (`moneda_importe`), para que el atajo avise.
-  if v_moneda_imp in ('USD', v_perfil.moneda) and v_moneda_imp <> v_iso_dest then
-    if coalesce(v_perfil.tipo_cambio_usd, 0) <= 0 then
+  -- Centavos de la moneda del perfil por una unidad de cada moneda, como
+  -- tiposCambioDe en finanzas.ts: la del perfil vale 100. Una moneda sin tipo
+  -- de cambio (un pago en lempiras) queda en null: se registra tal cual y la
+  -- respuesta lo dice (`moneda_importe`), para que el atajo avise.
+  v_tasa_imp := case v_moneda_imp when v_perfil.moneda then 100
+                  when 'USD' then v_perfil.tipo_cambio_usd when 'EUR' then v_perfil.tipo_cambio_eur end;
+  v_tasa_dest := case v_iso_dest when v_perfil.moneda then 100
+                   when 'USD' then v_perfil.tipo_cambio_usd when 'EUR' then v_perfil.tipo_cambio_eur end;
+  if v_tasa_imp is not null and v_moneda_imp <> v_iso_dest then
+    if coalesce(v_tasa_imp, 0) <= 0 or coalesce(v_tasa_dest, 0) <= 0 then
       return jsonb_build_object('ok', false, 'codigo', 'sin_tipo_cambio');
     end if;
-    v_centavos := case when v_moneda_imp = 'USD'
-                       then round(p_centavos * v_perfil.tipo_cambio_usd / 100.0)
-                       else round(p_centavos * 100.0 / v_perfil.tipo_cambio_usd) end;
+    -- Un solo redondeo, como convertirMoneda: de dólares a euros no pasa por
+    -- quetzales redondeados.
+    v_centavos := round(p_centavos * v_tasa_imp / v_tasa_dest);
     v_convertido := true;
     if v_centavos <= 0 then
       return jsonb_build_object('ok', false, 'codigo', 'monto_invalido');

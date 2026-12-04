@@ -31,7 +31,7 @@ interface Props {
 
 export default function ModalPagoFijo({ pago, guardar, onCerrar }: Props) {
   const { cuentas, categoriasGasto } = useSesion()
-  const { simbolo: simboloDe } = useMonedas()
+  const { simbolo: simboloDe, sufijo } = useMonedas()
   const editando = !!pago
 
   // 'Suscripciones' es el default razonable para un pago fijo, pero solo si el
@@ -103,7 +103,7 @@ export default function ModalPagoFijo({ pago, guardar, onCerrar }: Props) {
           etiqueta="Cuenta de cargo" tipo="select"
           value={cuenta} onChange={e => setCuenta(e.target.value)}
         >
-          {cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}{c.moneda === 'USD' ? ' (US$)' : ''}</option>)}
+          {cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}{sufijo(c.moneda)}</option>)}
         </Campo>
 
         {err && <Aviso>{err}</Aviso>}

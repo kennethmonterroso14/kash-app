@@ -16,8 +16,9 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
-  calcAjusteParaSaldo, calcEstadisticasMes, calcTotalCuentas, convertirMoneda, formatMoneda, monedaISO,
-  txnsEnMonedaBase, type MonedaCuenta, type OpcionesMoneda, type Transaccion,
+  calcAjusteParaSaldo, calcEstadisticasMes, calcTotalCuentas, comoMonedaCuenta, convertirMoneda, formatMoneda,
+  MONEDAS_EXTRANJERAS, monedaISO, tiposCambioDe, txnsEnMonedaBase, UNIDAD_MONEDA, type MonedaCuenta,
+  type MonedaExtranjera, type OpcionesMoneda, type TiposCambio, type Transaccion,
 } from '../../src/lib/finanzas.js'
 import { CATEGORIAS_GASTO, CATEGORIAS_INGRESO, hoyEn, zonaValida } from '../../src/lib/constants.js'
 import { crearCuentaConSaldoEn } from '../../src/lib/altaCuentaEn.js'
@@ -61,13 +62,27 @@ interface Perfil extends OpcionesMoneda {
   nombre: string
   zona: string
   hoy: string
-  /** Centavos de la moneda del perfil por US$1 (775 = Q7.75): convierte las cuentas en dólares. */
-  tipoCambioUSD: number
+  /** Centavos de la moneda del perfil por unidad de cada moneda (USD 775 = Q7.75): ver `tiposCambioDe`. */
+  tipos: TiposCambio
+  /** Si la base admite cuentas en euros (tiene la migración: el perfil trajo su tipo). */
+  euroEnBase: boolean
+}
+
+interface FilaPerfil {
+  nombre: string; moneda: string; locale: string; zona_horaria: string
+  tipo_cambio_usd: number; tipo_cambio_eur?: number
 }
 
 async function cargarPerfil({ db, userId }: Contexto): Promise<Perfil> {
-  const { data, error } = await db
-    .from('profiles').select('nombre, moneda, locale, zona_horaria, tipo_cambio_usd').eq('user_id', userId).maybeSingle()
+  const leer = async (columnas: string) => {
+    const r = await db.from('profiles').select(columnas).eq('user_id', userId).maybeSingle()
+    return { data: r.data as FilaPerfil | null, error: r.error }
+  }
+  const base = 'nombre, moneda, locale, zona_horaria, tipo_cambio_usd'
+  let { data, error } = await leer(`${base}, tipo_cambio_eur`)
+  // Sin la migración de los euros: el perfil se lee igual y no se ofrecen.
+  const euroEnBase = !(error && /tipo_cambio_eur/.test(error.message))
+  if (!euroEnBase) ({ data, error } = await leer(base))
   if (error) fallo('leer tu perfil', error)
   if (!data) throw new ErrorHerramienta('Tu cuenta de Vorta todavía no está configurada: abre la app una vez para terminar el registro.')
   // Una zona inválida no se adivina: fecharía mal lo que se escriba.
@@ -76,7 +91,7 @@ async function cargarPerfil({ db, userId }: Contexto): Promise<Perfil> {
   }
   return {
     nombre: data.nombre, moneda: data.moneda, locale: data.locale,
-    zona: data.zona_horaria, hoy: hoyEn(data.zona_horaria), tipoCambioUSD: data.tipo_cambio_usd,
+    zona: data.zona_horaria, hoy: hoyEn(data.zona_horaria), tipos: tiposCambioDe(data), euroEnBase,
   }
 }
 
@@ -89,7 +104,6 @@ const formateadorEn = (perfil: Perfil, moneda: MonedaCuenta = 'GTQ') =>
 
 /** Sin la migración de cuentas en dólares, leer `moneda` falla: todas son de la moneda del perfil. */
 const faltaColumnaMoneda = (error: { message: string } | null) => !!error && /moneda/.test(error.message)
-const comoMoneda = (m: unknown): MonedaCuenta => (m === 'USD' ? 'USD' : 'GTQ')
 
 interface CuentaFila { id: string; nombre: string; tipo: string; saldo: number; moneda: MonedaCuenta }
 type FilaLeida = Omit<CuentaFila, 'moneda'> & { moneda?: string }
@@ -104,7 +118,7 @@ async function cargarCuentas({ db, userId }: Contexto): Promise<CuentaFila[]> {
   let { data, error } = await leer('id, nombre, tipo, saldo, moneda')
   if (faltaColumnaMoneda(error)) ({ data, error } = await leer('id, nombre, tipo, saldo'))
   if (error) fallo('leer tus cuentas', error)
-  return (data ?? []).map(c => ({ ...c, moneda: comoMoneda(c.moneda) }))
+  return (data ?? []).map(c => ({ ...c, moneda: comoMonedaCuenta(c.moneda) }))
 }
 
 /**
@@ -120,7 +134,7 @@ async function cargarTodasLasCuentas({ db, userId }: Contexto) {
   let { data, error } = await leer('id, nombre, moneda')
   if (faltaColumnaMoneda(error)) ({ data, error } = await leer('id, nombre'))
   if (error) fallo('leer tus cuentas', error)
-  const porId = new Map((data ?? []).map(c => [c.id, { nombre: c.nombre, moneda: comoMoneda(c.moneda) }]))
+  const porId = new Map((data ?? []).map(c => [c.id, { nombre: c.nombre, moneda: comoMonedaCuenta(c.moneda) }]))
   return {
     nombreDe: (id: string) => porId.get(id)?.nombre ?? id,
     /** Un movimiento sin cuenta es de tarjeta: en la moneda del perfil. */
@@ -142,18 +156,24 @@ async function cargarCategorias({ db, userId }: Contexto): Promise<{ gasto: stri
 
 const unidades = (centavos: number) => centavos / 100
 
-/** La moneda de una cuenta nueva o editada: 'USD', o la del perfil (también si la nombran por su código). */
+/**
+ * La moneda de una cuenta nueva o editada: 'USD', 'EUR', o la del perfil
+ * ('GTQ'), también si la nombran por su código: con el perfil en dólares,
+ * "en dólares" ES la moneda del perfil.
+ */
 function leerMonedaCuenta(valor: unknown, perfil: Perfil): MonedaCuenta | undefined {
   if (valor === undefined || valor === null || valor === '') return undefined
   const v = typeof valor === 'string' ? valor.trim().toUpperCase() : valor
-  // Con el perfil en dólares, "en dólares" ES la moneda del perfil.
-  if (v === 'USD') return perfil.moneda === 'USD' ? 'GTQ' : 'USD'
   if (v === 'GTQ' || v === perfil.moneda) return 'GTQ'
-  throw new ErrorHerramienta(`moneda: "USD" para una cuenta en dólares, o "${perfil.moneda}" (la de tu perfil)`)
+  if (v === 'EUR' && !perfil.euroEnBase) throw new ErrorHerramienta(SIN_EUROS)
+  if ((MONEDAS_EXTRANJERAS as readonly unknown[]).includes(v)) return v as MonedaExtranjera
+  throw new ErrorHerramienta(`moneda: "USD" (dólares), "EUR" (euros) o "${perfil.moneda}" (la de tu perfil)`)
 }
 
-const SIN_DOLARES =
-  'Las cuentas en dólares todavía no están disponibles en esta instalación de Vorta. Usa la moneda del perfil.'
+const SIN_OTRA_MONEDA =
+  'Las cuentas en otra moneda todavía no están disponibles en esta instalación de Vorta. Usa la moneda del perfil.'
+const SIN_EUROS =
+  'Las cuentas en euros todavía no están disponibles en esta instalación de Vorta. Usa la moneda del perfil o dólares.'
 
 function cuentaPorId(cuentas: CuentaFila[], id: unknown, campo: string): CuentaFila {
   const c = typeof id === 'string' ? cuentas.find(x => x.id === id) : undefined
@@ -192,16 +212,17 @@ const obtenerContexto: Herramienta = {
   async ejecutar(ctx) {
     const [perfil, cuentas, categorias] = await Promise.all([cargarPerfil(ctx), cargarCuentas(ctx), cargarCategorias(ctx)])
     const fmt = formateadorEn(perfil)
-    const hayDolares = cuentas.some(c => c.moneda === 'USD')
-    // El mismo total que el Resumen de la app: las cuentas en dólares, convertidas.
-    const total = calcTotalCuentas(cuentas, perfil.tipoCambioUSD)
+    const usadas = MONEDAS_EXTRANJERAS.filter(m => cuentas.some(c => c.moneda === m))
+    // El mismo total que el Resumen de la app: las cuentas en otra moneda, convertidas.
+    const total = calcTotalCuentas(cuentas, perfil.tipos)
     return {
       perfil: {
         nombre: perfil.nombre, moneda: perfil.moneda, zona_horaria: perfil.zona,
         hoy: perfil.hoy, mes_actual: perfil.hoy.slice(0, 7),
-        ...(hayDolares && {
-          tipo_cambio_usd: unidades(perfil.tipoCambioUSD),
-          tipo_cambio_texto: `${fmt(perfil.tipoCambioUSD)} por US$1`,
+        ...(usadas.length > 0 && {
+          tipos_cambio: Object.fromEntries(usadas.map(m => [m, {
+            valor: unidades(perfil.tipos[m] ?? 0), texto: `${fmt(perfil.tipos[m] ?? 0)} por ${UNIDAD_MONEDA[m]}`,
+          }])),
         }),
       },
       cuentas: cuentas.map(c => ({
@@ -212,9 +233,9 @@ const obtenerContexto: Herramienta = {
       total_cuentas_texto: fmt(total),
       categorias,
       notas:
-        'Los montos van en unidades de la moneda de SU cuenta (125.50; en una cuenta en USD son dólares), ' +
+        'Los montos van en unidades de la moneda de SU cuenta (125.50; en una cuenta en USD son dólares, en EUR euros), ' +
         'siempre positivos: el tipo decide el signo.' +
-        (hayDolares ? ' Los totales convierten las cuentas en dólares con tipo_cambio_usd.' : ''),
+        (usadas.length > 0 ? ' Los totales convierten las cuentas en otra moneda con tipos_cambio.' : ''),
     }
   },
 }
@@ -291,7 +312,7 @@ const resumenMes: Herramienta = {
   descripcion:
     'Ingresos, gastos, neto, porcentaje de ahorro y gasto por categoría de un mes, con los mismos criterios que ' +
     'la app: las compras con tarjeta cuentan como gasto y los pagos de tarjeta no (moverían la deuda dos veces). ' +
-    'Todo en la moneda del perfil: lo de cuentas en dólares se convierte con el tipo de cambio del perfil.',
+    'Todo en la moneda del perfil: lo de cuentas en dólares o euros se convierte con los tipos de cambio del perfil.',
   esquema: {
     type: 'object',
     properties: { mes: { type: 'string', description: 'YYYY-MM. Por defecto, el mes actual.' } },
@@ -311,9 +332,10 @@ const resumenMes: Herramienta = {
     ])
     if (error) fallo('leer tus movimientos', error)
     const txns = (data ?? []) as (Transaccion & { cuenta_id: string | null })[]
-    // Como el Resumen de la app: una cuenta en dólares suma convertida.
-    const enDolares = txns.filter(t => cuentas.monedaDe(t.cuenta_id) === 'USD').length
-    const e = calcEstadisticasMes(txnsEnMonedaBase(txns, cuentas.monedaDe, perfil.tipoCambioUSD))
+    // Como el Resumen de la app: una cuenta en otra moneda suma convertida.
+    const enOtra = txns.map(t => cuentas.monedaDe(t.cuenta_id)).filter(m => m !== 'GTQ')
+    const usadas = MONEDAS_EXTRANJERAS.filter(m => enOtra.includes(m))
+    const e = calcEstadisticasMes(txnsEnMonedaBase(txns, cuentas.monedaDe, perfil.tipos))
     const fmt = formateadorEn(perfil)
     const porCategoria = Object.entries(e.porCategoria)
       .sort((a, b) => b[1] - a[1])
@@ -329,9 +351,9 @@ const resumenMes: Herramienta = {
       neto: unidades(e.neto), neto_texto: fmt(e.neto),
       porcentaje_ahorro: e.pctAhorro,
       gastos_por_categoria: porCategoria,
-      ...(enDolares > 0 && {
-        nota: `${enDolares} movimiento(s) de cuentas en dólares se convirtieron a ${perfil.moneda} a ` +
-          `${fmt(perfil.tipoCambioUSD)} por US$1.`,
+      ...(enOtra.length > 0 && {
+        nota: `${enOtra.length} movimiento(s) de cuentas en otra moneda se convirtieron a ${perfil.moneda} (` +
+          `${usadas.map(m => `${fmt(perfil.tipos[m] ?? 0)} por ${UNIDAD_MONEDA[m]}`).join('; ')}).`,
       }),
     }
   },
@@ -501,7 +523,7 @@ const transferir: Herramienta = {
     }
     const recibidos = !entreMonedas ? centavos
       : args.monto_recibido !== undefined ? leerMonto(args.monto_recibido, 'monto_recibido')
-      : convertirMoneda(centavos, desde.moneda, hacia.moneda, perfil.tipoCambioUSD)
+      : convertirMoneda(centavos, desde.moneda, hacia.moneda, perfil.tipos)
 
     const base = { user_id: ctx.userId, categoria: 'Transferencia', tipo: 'ajuste' as const, descripcion, fecha }
     const { error } = await ctx.db.from('transacciones').insert([
@@ -523,14 +545,14 @@ const crearCuenta: Herramienta = {
   nombre: 'crear_cuenta',
   titulo: 'Crear cuenta',
   descripcion:
-    'Crea una cuenta (banco, efectivo…) con su saldo inicial, en la moneda del perfil o en dólares. No crea ' +
+    'Crea una cuenta (banco, efectivo…) con su saldo inicial, en la moneda del perfil, en dólares o en euros. No crea ' +
     'tarjetas de crédito. Si ya hay una cuenta activa con ese nombre, no crea otra.',
   esquema: {
     type: 'object',
     properties: {
       nombre: { type: 'string', maxLength: 60 },
       tipo: { type: 'string', enum: [...TIPOS_CUENTA], description: 'Por defecto, ahorro.' },
-      moneda: { type: 'string', description: '"USD" para una cuenta en dólares. Por defecto, la moneda del perfil.' },
+      moneda: { type: 'string', description: '"USD" (dólares) o "EUR" (euros). Por defecto, la moneda del perfil.' },
       saldo_inicial: { type: 'number', minimum: 0, description: 'En unidades de la moneda de la cuenta. Por defecto, 0.' },
     },
     required: ['nombre'],
@@ -557,10 +579,10 @@ const crearCuenta: Herramienta = {
       color: paletaDatos[cuentas.length % paletaDatos.length],
       // En la moneda del perfil no se manda la columna: es su default, y así
       // también funciona en una base sin la migración.
-      ...(moneda === 'USD' && { moneda }),
+      ...(moneda && moneda !== 'GTQ' && { moneda }),
     })
     if (error) {
-      if (moneda === 'USD' && faltaColumnaMoneda({ message: error })) throw new ErrorHerramienta(SIN_DOLARES)
+      if (moneda && moneda !== 'GTQ' && faltaColumnaMoneda({ message: error })) throw new ErrorHerramienta(SIN_OTRA_MONEDA)
       // El único mensaje que sirve tal cual es el de la compensación fallida:
       // dice qué quedó a medias. El resto es texto de Postgres.
       if (error.includes('quedó creada')) throw new ErrorHerramienta(error)
@@ -776,7 +798,7 @@ const editarCuenta: Herramienta = {
       cuenta_id: { type: 'string' },
       nombre: { type: 'string', maxLength: 60 },
       tipo: { type: 'string', enum: [...TIPOS_CUENTA] },
-      moneda: { type: 'string', description: '"USD" para dólares, o la moneda del perfil.' },
+      moneda: { type: 'string', description: '"USD" (dólares), "EUR" (euros) o la moneda del perfil.' },
     },
     required: ['cuenta_id'],
     additionalProperties: false,
@@ -804,7 +826,7 @@ const editarCuenta: Herramienta = {
     if (Object.keys(cambios).length === 0) throw new ErrorHerramienta('No indicaste nada que cambiar')
     const { data, error } = await ctx.db
       .from('cuentas').update(cambios).eq('id', cuenta.id).eq('user_id', ctx.userId).select('id, nombre, tipo')
-    if (error && cambios.moneda && faltaColumnaMoneda(error)) throw new ErrorHerramienta(SIN_DOLARES)
+    if (error && cambios.moneda && faltaColumnaMoneda(error)) throw new ErrorHerramienta(SIN_OTRA_MONEDA)
     if (error) fallo('editar la cuenta', error)
     if (!data?.length) sinFilas('editar la cuenta')
     const final = (cambios.moneda as MonedaCuenta | undefined) ?? cuenta.moneda

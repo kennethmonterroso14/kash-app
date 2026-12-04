@@ -21,14 +21,14 @@ export default function ModalPago({ tc, onCerrar }: Props) {
   const { cuentas, registrarPago, perfil } = useSesion()
   const fmt = useMoneda()
   const fechas = useFechas()
-  const { nombre: nombreMoneda } = useMonedas()
+  const { nombre: nombreMoneda, iso } = useMonedas()
   const local = nombreMoneda('GTQ')
 
   // El trigger baja la deuda con el MISMO número que debita la cuenta, así que
   // una cuenta en dólares pagaría US$100 como si fueran Q100. Las tarjetas son
-  // en quetzales: se paga desde una cuenta en quetzales.
-  const cuentasPago = cuentas.filter(c => c.moneda !== 'USD')
-  const hayEnDolares = cuentasPago.length < cuentas.length
+  // en la moneda del perfil: se paga desde una cuenta en esa moneda.
+  const cuentasPago = cuentas.filter(c => iso(c.moneda) === perfil.moneda)
+  const hayEnOtraMoneda = cuentasPago.length < cuentas.length
 
   // Se propone la deuda vencida, que es lo que hay que pagar para no generar
   // intereses. Antes esto lo hacía un helper de reset antes de abrir el modal.
@@ -79,8 +79,8 @@ export default function ModalPago({ tc, onCerrar }: Props) {
         <Campo
           etiqueta="Cuenta de cargo" tipo="select"
           value={cuenta} onChange={e => setCuenta(e.target.value)}
-          pista={hayEnDolares
-            ? `Las cuentas en dólares no aparecen: la tarjeta es en ${local}. Pasa primero el dinero a una cuenta en ${local} con una transferencia.`
+          pista={hayEnOtraMoneda
+            ? `Las cuentas en otra moneda no aparecen: la tarjeta es en ${local}. Pasa primero el dinero a una cuenta en ${local} con una transferencia.`
             : undefined}
         >
           {cuentasPago.length === 0 && <option value="">Sin cuentas en {local}</option>}

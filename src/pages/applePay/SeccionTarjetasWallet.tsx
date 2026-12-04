@@ -3,6 +3,7 @@ import Aviso from '../../components/Aviso'
 import BotonConfirmar from '../../components/BotonConfirmar'
 import Campo from '../../components/Campo'
 import { useSesion } from '../../context/sesion'
+import { useMonedas } from '../../hooks/useMonedas'
 import { supabase } from '../../lib/supabase'
 
 interface Fila {
@@ -27,6 +28,7 @@ const columnasDestino = (valor: string) => ({
  */
 export default function SeccionTarjetasWallet() {
   const { userId, cuentas, tarjetas } = useSesion()
+  const { sufijo } = useMonedas()
   const [filas, setFilas] = useState<Fila[] | null>(null)
   const [error, setError] = useState('')
   const [nombre, setNombre] = useState('')
@@ -50,7 +52,7 @@ export default function SeccionTarjetasWallet() {
       <option value="">Sin asignar</option>
       {cuentas.length > 0 && (
         <optgroup label="Cuentas (gasto)">
-          {cuentas.map(c => <option key={c.id} value={`c:${c.id}`}>{c.nombre}{c.moneda === 'USD' ? ' (US$)' : ''}</option>)}
+          {cuentas.map(c => <option key={c.id} value={`c:${c.id}`}>{c.nombre}{sufijo(c.moneda)}</option>)}
         </optgroup>
       )}
       {tarjetas.length > 0 && (

@@ -13,7 +13,7 @@ function mundo(opciones: {
   const tablas = {
     profiles: [{
       user_id: YO, nombre: 'Ana', moneda: 'GTQ', locale: 'es-GT', zona_horaria: 'America/Guatemala',
-      tipo_cambio_usd: 775, ia_puede_editar: opciones.permiso ?? false,
+      tipo_cambio_usd: 775, tipo_cambio_eur: 890, ia_puede_editar: opciones.permiso ?? false,
     }],
     pagos_recurrentes: [] as Record<string, unknown>[],
     cuentas: [
@@ -283,14 +283,15 @@ describe('cuentas en dólares', () => {
   it('obtener_contexto da la moneda de cada cuenta y el total convertido, como el Resumen', async () => {
     const { ctx } = conDolares()
     const r = await herramienta('obtener_contexto').ejecutar(ctx, {}) as {
-      perfil: { tipo_cambio_usd?: number }
+      perfil: { tipos_cambio?: Record<string, { valor: number; texto: string }> }
       cuentas: { id: string; moneda: string; saldo: number; saldo_texto: string }[]
       total_cuentas: number
     }
     expect(r.cuentas.find(c => c.id === 'usd')).toMatchObject({ moneda: 'USD', saldo: 100, saldo_texto: '$100.00' })
     expect(r.cuentas.find(c => c.id === 'c1')).toMatchObject({ moneda: 'GTQ', saldo_texto: 'Q1,000.00' })
     expect(r.total_cuentas).toBe(1000 + 50 + 775)   // US$100 a Q7.75
-    expect(r.perfil.tipo_cambio_usd).toBe(7.75)
+    // Solo los tipos de las monedas en uso: no hay cuentas en euros.
+    expect(r.perfil.tipos_cambio).toEqual({ USD: { valor: 7.75, texto: 'Q7.75 por US$1' } })
   })
 
   it('listar_movimientos muestra cada monto en la moneda de su cuenta', async () => {
@@ -306,7 +307,7 @@ describe('cuentas en dólares', () => {
     const { ctx } = conDolares()
     const r = await herramienta('resumen_mes').ejecutar(ctx, { mes: '2026-09' }) as { ingresos: number; nota?: string }
     expect(r.ingresos).toBe(8000 + 775)
-    expect(r.nota).toMatch(/1 movimiento\(s\) de cuentas en dólares/)
+    expect(r.nota).toMatch(/1 movimiento\(s\) de cuentas en otra moneda se convirtieron a GTQ \(Q7\.75 por US\$1\)/)
   })
 
   it('transferir entre monedas convierte lo que llega, o usa lo que dijo el banco', async () => {
@@ -338,7 +339,7 @@ describe('cuentas en dólares', () => {
     expect(r.cuenta).toMatchObject({ moneda: 'USD', saldo_texto: '$50.00' })
     await herramienta('crear_cuenta').ejecutar(ctx, { nombre: 'Caja', moneda: 'GTQ' })
     expect(insertados.cuentas[1]).not.toHaveProperty('moneda')
-    await expect(herramienta('crear_cuenta').ejecutar(ctx, { nombre: 'Euros', moneda: 'EUR' })).rejects.toThrow(/moneda:/)
+    await expect(herramienta('crear_cuenta').ejecutar(ctx, { nombre: 'Yenes', moneda: 'JPY' })).rejects.toThrow(/moneda:/)
   })
 
   it('editar_cuenta cambia la moneda sin convertir y lo avisa', async () => {
@@ -365,5 +366,68 @@ describe('cuentas en dólares', () => {
     expect(insertados.cuentas).toHaveLength(1)
     await expect(herramienta('crear_cuenta').ejecutar(ctx, { nombre: 'Dólares', moneda: 'USD' })).rejects.toThrow(/no están disponibles/)
     await expect(herramienta('editar_cuenta').ejecutar(ctx, { cuenta_id: 'c2', moneda: 'USD' })).rejects.toThrow(/no están disponibles/)
+  })
+})
+
+describe('cuentas en euros', () => {
+  /** El mundo de siempre más €200 en efectivo y un gasto de €10 en septiembre. */
+  function conEuros(opciones: Parameters<typeof mundo>[0] = {}) {
+    const m = mundo(opciones)
+    m.tablas.cuentas.push({ id: 'eur', user_id: YO, nombre: 'Efectivo euros', tipo: 'efectivo', saldo: 20000, activa: true, moneda: 'EUR' } as never)
+    m.tablas.cuentas.push({ id: 'usd', user_id: YO, nombre: 'BI Dólares', tipo: 'ahorro', saldo: 10000, activa: true, moneda: 'USD' } as never)
+    m.tablas.transacciones.push({ id: 'te', user_id: YO, cuenta_id: 'eur', fecha: '2026-09-06', cantidad: -1000, descripcion: 'Café en Madrid', categoria: 'Comida/Restaurantes', tipo: 'gasto' })
+    return m
+  }
+
+  it('obtener_contexto suma los euros con su tipo y lo cita', async () => {
+    const { ctx } = conEuros()
+    const r = await herramienta('obtener_contexto').ejecutar(ctx, {}) as {
+      perfil: { tipos_cambio: Record<string, { valor: number; texto: string }> }
+      cuentas: { id: string; moneda: string; saldo_texto: string }[]
+      total_cuentas: number
+    }
+    expect(r.cuentas.find(c => c.id === 'eur')).toMatchObject({ moneda: 'EUR', saldo_texto: '€200.00' })
+    expect(r.total_cuentas).toBe(1000 + 50 + 1780 + 775)   // €200 a Q8.90 y US$100 a Q7.75
+    expect(r.perfil.tipos_cambio.EUR).toEqual({ valor: 8.9, texto: 'Q8.90 por €1' })
+  })
+
+  it('resumen_mes convierte los euros y cita los dos tipos usados', async () => {
+    const { ctx, tablas } = conEuros()
+    tablas.transacciones.push({ id: 'tu', user_id: YO, cuenta_id: 'usd', fecha: '2026-09-07', cantidad: -1000, descripcion: 'App', categoria: 'Otros', tipo: 'gasto' })
+    const r = await herramienta('resumen_mes').ejecutar(ctx, { mes: '2026-09' }) as { gastos: number; nota?: string }
+    expect(r.gastos).toBe(125 + 89 + 77.5)   // lo de siempre, €10 → Q89 y US$10 → Q77.50
+    expect(r.nota).toMatch(/2 movimiento\(s\).*\(Q7\.75 por US\$1; Q8\.90 por €1\)/)
+  })
+
+  it('transferir de dólares a euros pasa por la moneda del perfil con un solo redondeo', async () => {
+    const { ctx, insertados } = conEuros()
+    const r = await herramienta('transferir').ejecutar(ctx, { desde_cuenta_id: 'usd', hacia_cuenta_id: 'eur', monto: 100 }) as { recibido_texto: string }
+    expect(insertados.transacciones).toEqual([
+      expect.objectContaining({ cuenta_id: 'usd', cantidad: -10000 }),
+      expect.objectContaining({ cuenta_id: 'eur', cantidad: 8708 }),   // US$100 = Q775 = €87.08
+    ])
+    expect(r.recibido_texto).toBe('€87.08')
+  })
+
+  it('crear_cuenta y editar_cuenta aceptan euros', async () => {
+    const { ctx, insertados, tablas } = mundo({ permiso: true })
+    const r = await herramienta('crear_cuenta').ejecutar(ctx, { nombre: 'Viaje', moneda: 'eur', saldo_inicial: 50 }) as {
+      cuenta: { moneda: string; saldo_texto?: string }
+    }
+    expect(insertados.cuentas[0]).toMatchObject({ nombre: 'Viaje', moneda: 'EUR' })
+    expect(r.cuenta).toMatchObject({ moneda: 'EUR', saldo_texto: '€50.00' })
+    await herramienta('editar_cuenta').ejecutar(ctx, { cuenta_id: 'c2', moneda: 'EUR' })
+    expect(tablas.cuentas.find(c => c.id === 'c2')).toMatchObject({ moneda: 'EUR', saldo: 5000 })
+  })
+
+  it('sin la migración de los euros el perfil se lee igual, y euros se niega con claridad', async () => {
+    const { ctx, insertados } = mundo({ permiso: true, columnasFaltantes: { profiles: ['tipo_cambio_eur'] } })
+    const r = await herramienta('obtener_contexto').ejecutar(ctx, {}) as { cuentas: unknown[] }
+    expect(r.cuentas).toHaveLength(2)
+    await expect(herramienta('crear_cuenta').ejecutar(ctx, { nombre: 'Viaje', moneda: 'EUR' })).rejects.toThrow(/euros todavía no están disponibles/)
+    await expect(herramienta('editar_cuenta').ejecutar(ctx, { cuenta_id: 'c2', moneda: 'EUR' })).rejects.toThrow(/euros todavía no están disponibles/)
+    // Los dólares no dependen de esa migración.
+    await herramienta('crear_cuenta').ejecutar(ctx, { nombre: 'Dólares', moneda: 'USD' })
+    expect(insertados.cuentas).toEqual([expect.objectContaining({ moneda: 'USD' })])
   })
 })

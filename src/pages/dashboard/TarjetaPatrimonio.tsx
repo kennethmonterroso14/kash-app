@@ -3,6 +3,7 @@ import type { Cuenta } from '../../hooks/useCuentas'
 import { useMoneda } from '../../hooks/useMoneda'
 import { useMonedas } from '../../hooks/useMonedas'
 import { IconoOjo } from '../../components/iconos'
+import { MONEDAS_EXTRANJERAS } from '../../lib/finanzas'
 
 interface Props {
   total: number
@@ -14,8 +15,8 @@ interface Props {
 
 export default function TarjetaPatrimonio({ total, cuentas, error, oculto, onAlternar }: Props) {
   const fmt = useMoneda()
-  const { tipoCambioUSD } = useMonedas()
-  const hayDolares = cuentas.some(c => c.moneda === 'USD')
+  const { tiposCambio, nombre, unidad } = useMonedas()
+  const usadas = MONEDAS_EXTRANJERAS.filter(m => cuentas.some(c => c.moneda === m))
 
   return (
     <div className="vidrio-panel rounded-tarjeta p-5">
@@ -59,9 +60,9 @@ export default function TarjetaPatrimonio({ total, cuentas, error, oculto, onAlt
           </div>
           {/* El total ya las incluye convertidas: se dice con qué tipo de cambio,
               que se actualiza en Cuentas o Inversiones. */}
-          {hayDolares && !error && (
+          {usadas.length > 0 && !error && (
             <p className="text-textDim text-[12px] mt-2">
-              Las cuentas en dólares, a {fmt(tipoCambioUSD)} por US$1.
+              Las cuentas en {usadas.map(m => `${nombre(m)}, a ${fmt(tiposCambio[m] ?? 0)} por ${unidad(m)}`).join('; en ')}.
             </p>
           )}
         </>

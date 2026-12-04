@@ -2,26 +2,37 @@ import { useState } from 'react'
 import Aviso from './Aviso'
 import Campo from './Campo'
 import Hoja from './Hoja'
-import { toCentavos } from '../lib/finanzas'
+import { toCentavos, type MonedaExtranjera } from '../lib/finanzas'
 import { IconoAlerta, IconoRecargar } from './iconos'
 import { useMoneda } from '../hooks/useMoneda'
 import { useSesion } from '../context/sesion'
 import { useTipoCambio } from '../hooks/useTipoCambio'
+import { useMonedas } from '../hooks/useMonedas'
 
 interface Props {
+  /** La moneda cuyo tipo se ve y se cambia. */
+  moneda?: MonedaExtranjera
   onCerrar: () => void
 }
 
+/** Lo que cambia entre monedas en esta hoja. */
+const TEXTOS: Record<MonedaExtranjera, { titulo: string; una: string; usan: string; ejemplo: string }> = {
+  USD: { titulo: 'Tipo de cambio del dólar', una: '1 dólar estadounidense', usan: 'cuentas e inversiones', ejemplo: '7.75' },
+  EUR: { titulo: 'Tipo de cambio del euro', una: '1 euro', usan: 'cuentas', ejemplo: '8.90' },
+}
+
 /**
- * El tipo de cambio del dólar, a mano o "el de hoy" desde la API. Es el mismo
- * para las inversiones y las cuentas en dólares (ver `useTipoCambio`), así que
- * se abre desde las dos pantallas.
+ * El tipo de cambio de una moneda, a mano o "el de hoy" desde la API. El del
+ * dólar es el mismo para las inversiones y las cuentas en dólares (ver
+ * `useTipoCambio`), así que se abre desde las dos pantallas.
  */
-export default function ModalTipoCambio({ onCerrar }: Props) {
+export default function ModalTipoCambio({ moneda = 'USD', onCerrar }: Props) {
   const fmt = useMoneda()
   const { perfil } = useSesion()
-  const { tipoCambioUSD, tipoCambioFecha, desactualizado, guardar, consultarAPI } = useTipoCambio()
-  const [valor, setValor] = useState((tipoCambioUSD / 100).toFixed(2))
+  const { nombre } = useMonedas()
+  const textos = TEXTOS[moneda]
+  const { centavos, fecha, desactualizado, guardar, consultarAPI } = useTipoCambio(moneda)
+  const [valor, setValor] = useState((centavos / 100).toFixed(2))
   const [guardando, setGuardando] = useState(false)
   const [consultando, setConsultando] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -29,7 +40,7 @@ export default function ModalTipoCambio({ onCerrar }: Props) {
   const guardarManual = async () => {
     setErr(null)
     const cambio = parseFloat(valor)
-    if (isNaN(cambio) || cambio <= 0) return setErr('Ingresa un tipo de cambio válido (ej: 7.75)')
+    if (isNaN(cambio) || cambio <= 0) return setErr(`Ingresa un tipo de cambio válido (ej: ${textos.ejemplo})`)
     try {
       setGuardando(true)
       await guardar(toCentavos(cambio))   // 7.75 → 775 centavos
@@ -57,21 +68,21 @@ export default function ModalTipoCambio({ onCerrar }: Props) {
 
   // El estado de la cifra vigente, con icono y no con emoji: el emoji cambia de
   // forma y color según la plataforma, y acá es un indicador, no contenido.
-  const estado = !tipoCambioFecha
+  const estado = !fecha
     ? { aviso: true, texto: 'Sin verificar — confirma el tipo de cambio' }
     : desactualizado
     ? { aviso: true, texto: 'Sin actualizar hace más de 7 días' }
-    : { aviso: false, texto: `Actualizado el ${new Date(tipoCambioFecha).toLocaleDateString(perfil.locale, { day: 'numeric', month: 'long' })}` }
+    : { aviso: false, texto: `Actualizado el ${new Date(fecha).toLocaleDateString(perfil.locale, { day: 'numeric', month: 'long' })}` }
 
   return (
-    <Hoja titulo="Tipo de cambio" onCerrar={onCerrar}>
+    <Hoja titulo={textos.titulo} onCerrar={onCerrar}>
       <p className="text-textDim text-[13px] -mt-1">
-        Convierte tus cuentas e inversiones en dólares al total en {perfil.moneda === 'GTQ' ? 'quetzales' : perfil.moneda}.
+        Convierte tus {textos.usan} en {nombre(moneda)} al total en {nombre('GTQ')}.
       </p>
       {/* La cifra vigente, grande y centrada, como el monto de la hoja de alta. */}
       <div className="text-center py-2">
-        <p className="text-textDim text-[13px]">1 dólar estadounidense</p>
-        <p className="text-text text-[44px] leading-[52px] font-bold tabular-nums tracking-display">{fmt(tipoCambioUSD)}</p>
+        <p className="text-textDim text-[13px]">{textos.una}</p>
+        <p className="text-text text-[44px] leading-[52px] font-bold tabular-nums tracking-display">{fmt(centavos)}</p>
         <p className={`text-[13px] inline-flex items-center gap-1 ${estado.aviso ? 'text-warning' : 'text-textDim'}`}>
           {estado.aviso && <IconoAlerta size={14} className="shrink-0" />}
           {estado.texto}
@@ -80,7 +91,7 @@ export default function ModalTipoCambio({ onCerrar }: Props) {
 
       <div className="flex flex-col gap-3">
         <Campo
-          etiqueta="Nuevo tipo de cambio" placeholder="7.75" inputMode="decimal"
+          etiqueta="Nuevo tipo de cambio" placeholder={textos.ejemplo} inputMode="decimal"
           value={valor} onChange={e => setValor(e.target.value)}
           clase="tabular-nums"
         />

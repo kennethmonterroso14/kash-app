@@ -38,8 +38,8 @@ grant execute on all functions in schema pg_temp to anon;
 -- ── La columna ────────────────────────────────────────────────────────
 select pg_temp.exigir((select moneda from cuentas where id = 'c1111111-1111-1111-1111-111111111111') = 'GTQ', 'por defecto, quetzales');
 do $$ begin
-  update cuentas set moneda = 'EUR' where id = 'c1111111-1111-1111-1111-111111111111';
-  raise exception 'FALLO: aceptó EUR';
+  update cuentas set moneda = 'JPY' where id = 'c1111111-1111-1111-1111-111111111111';
+  raise exception 'FALLO: aceptó JPY';
 exception when check_violation then null;
 end $$;
 
@@ -71,9 +71,9 @@ set local role anon;
 select pg_temp.exigir(pg_temp.pago(2000, 'Spotify', 'Visa', '$')
   @> '{"centavos": 15500, "moneda": "GTQ", "moneda_original": "USD"}', '"$20.00" son dólares en un perfil en quetzales');
 -- Otra moneda no se puede convertir (no hay tipo de cambio): tal cual, y se dice.
-select pg_temp.exigir(pg_temp.pago(1500, 'Zara', 'Visa', 'EUR')
-  @> '{"codigo": "registrado", "centavos": 1500, "moneda_importe": "EUR"}', 'en euros, tal cual');
-select pg_temp.exigir(not (pg_temp.pago(1600, 'Zara 2', 'Visa', 'EUR') ? 'centavos_original'), 'en euros, sin conversión');
+select pg_temp.exigir(pg_temp.pago(1500, 'Tienda', 'Visa', 'HNL')
+  @> '{"codigo": "registrado", "centavos": 1500, "moneda_importe": "HNL"}', 'en lempiras, tal cual');
+select pg_temp.exigir(not (pg_temp.pago(1600, 'Tienda 2', 'Visa', 'HNL') ? 'centavos_original'), 'en lempiras, sin conversión');
 reset role;
 update profiles set moneda = 'MXN' where user_id = 'aaaaaaaa-0000-0000-0000-000000000001';
 set local role anon;
