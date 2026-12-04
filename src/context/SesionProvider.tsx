@@ -4,7 +4,7 @@ import { useCuentas } from '../hooks/useCuentas'
 import { useCategorias } from '../hooks/useCategorias'
 import { useTarjetas } from '../hooks/useTarjetas'
 import { zonaValida } from '../lib/constants'
-import { calcTotalCuentas, tiposCambioDe } from '../lib/finanzas'
+import { calcTotalCuentas, MONEDAS_EXTRANJERAS, tiposCambioDe } from '../lib/finanzas'
 import { aplicarAcento, esAcentoValido } from '../lib/acento'
 import { SesionCtx, PERFIL_DEFAULT, type Perfil, type Sesion } from './sesion'
 
@@ -15,7 +15,8 @@ import { SesionCtx, PERFIL_DEFAULT, type Perfil, type Sesion } from './sesion'
  *   · `acento`: cosmético; sin él el acento queda solo en este dispositivo.
  *   · el tipo del euro: sin él no se ofrecen cuentas en euros.
  */
-const OPCIONALES = [['acento'], ['tipo_cambio_eur', 'tipo_cambio_eur_actualizado_at']]
+const GRUPO_EURO = ['tipo_cambio_eur', 'tipo_cambio_eur_actualizado_at']
+const OPCIONALES = [['acento'], GRUPO_EURO]
 type ColumnaOpcional = 'acento' | 'tipo_cambio_eur' | 'tipo_cambio_eur_actualizado_at'
 
 export function SesionProvider(
@@ -25,6 +26,8 @@ export function SesionProvider(
   const [perfil, setPerfil] = useState<Perfil>(PERFIL_DEFAULT)
   const [perfilCargando, setPerfilCargando] = useState(true)
   const [perfilError, setPerfilError] = useState<string | null>(null)
+  // Si la base trajo las columnas del euro, o sea si tiene su migración.
+  const [euroEnBase, setEuroEnBase] = useState(false)
   const genRef = useRef(0)
 
   // Generación de transacciones: la incrementa cualquier escritura y los hooks
@@ -86,6 +89,7 @@ export function SesionProvider(
       setPerfilError(`Tu zona horaria (${data.zona_horaria}) no es válida. Corrígela antes de seguir.`)
     } else {
       setPerfilError(null)
+      setEuroEnBase(grupos.includes(GRUPO_EURO))
       const leido = { ...PERFIL_DEFAULT, ...(data ?? {}) }
       setPerfil(leido)
       // El acento del perfil gana al de este dispositivo: es el que se eligió
@@ -140,6 +144,10 @@ export function SesionProvider(
   // Cambia solo si cambia un tipo de cambio o la moneda del perfil: guardar uno
   // nuevo (useTipoCambio) refresca el perfil y todo lo convertido se recalcula.
   const tiposCambio = useMemo(() => tiposCambioDe(perfil), [perfil])
+  const monedasDisponibles = useMemo(
+    () => (cuentas.monedaDisponible ? MONEDAS_EXTRANJERAS.filter(m => m !== 'EUR' || euroEnBase) : []),
+    [cuentas.monedaDisponible, euroEnBase],
+  )
 
   const valor = useMemo<Sesion>(() => ({
     userId,
@@ -150,6 +158,7 @@ export function SesionProvider(
     monedasCuentas: cuentas.monedas,
     monedaCuentasDisponible: cuentas.monedaDisponible,
     tiposCambio,
+    monedasDisponibles,
     categoriasGasto: categorias.categoriasGasto,
     categoriasIngreso: categorias.categoriasIngreso,
     coloresCategorias: categorias.coloresCategorias,
@@ -192,7 +201,7 @@ export function SesionProvider(
     cerrarCiclo: tarjetas.cerrarCiclo,
     registrarCargo: registrarCargoTC,
     registrarPago: registrarPagoTC,
-  }), [userId, email, perfil, perfilCargando, perfilError, refrescarPerfil, cuentas, tiposCambio, categorias, tarjetas, generacionTxns, invalidarTxns, registrarCargoTC, registrarPagoTC])
+  }), [userId, email, perfil, perfilCargando, perfilError, refrescarPerfil, cuentas, tiposCambio, monedasDisponibles, categorias, tarjetas, generacionTxns, invalidarTxns, registrarCargoTC, registrarPagoTC])
 
   return <SesionCtx.Provider value={valor}>{children}</SesionCtx.Provider>
 }

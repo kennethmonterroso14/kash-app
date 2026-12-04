@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react'
 import type { Cuenta, useCuentas } from '../hooks/useCuentas'
 import type { CategoriaUsuario, useCategorias } from '../hooks/useCategorias'
 import type { useTarjetas } from '../hooks/useTarjetas'
-import type { TarjetaCredito, ResumenTC, MonedaCuenta, TiposCambio } from '../lib/finanzas'
+import type { TarjetaCredito, ResumenTC, MonedaCuenta, MonedaExtranjera, TiposCambio } from '../lib/finanzas'
 
 /**
  * Datos que se cargan UNA vez por sesión y que casi todas las páginas
@@ -24,8 +24,12 @@ export interface Perfil {
   zona_horaria: string
   tipo_cambio_usd: number
   tipo_cambio_actualizado_at: string | null
-  /** Centavos del perfil por €1. Null en una base sin la migración de las cuentas en euros. */
-  tipo_cambio_eur: number | null
+  /**
+   * Centavos del perfil por €1. Con default, como el del dólar: mientras el
+   * perfil carga las cuentas pueden llegar primero, y una cuenta en euros sin
+   * tipo no se puede sumar. Si la base lo admite lo dice `monedasDisponibles`.
+   */
+  tipo_cambio_eur: number
   tipo_cambio_eur_actualizado_at: string | null
   /** El color de acento (ver `acentos` en tokens.js). Null en una base sin la columna. */
   acento: string | null
@@ -41,7 +45,7 @@ export const PERFIL_DEFAULT: Perfil = {
   zona_horaria: 'America/Guatemala',
   tipo_cambio_usd: 775,
   tipo_cambio_actualizado_at: null,
-  tipo_cambio_eur: null,
+  tipo_cambio_eur: 890,
   tipo_cambio_eur_actualizado_at: null,
   acento: null,
 }
@@ -64,6 +68,12 @@ export interface Sesion {
   monedaCuentasDisponible: boolean
   /** Los tipos de cambio del perfil como mapa (`tiposCambioDe`): con esto se suma entre monedas. */
   tiposCambio: TiposCambio
+  /**
+   * Las monedas extranjeras que la base admite en una cuenta: ninguna sin
+   * `cuentas.moneda`, y el euro solo con su migración (el perfil trajo sus
+   * columnas). Lo que se ofrece en la hoja de cuenta sale de acá.
+   */
+  monedasDisponibles: MonedaExtranjera[]
   categoriasGasto: string[]
   categoriasIngreso: string[]
   coloresCategorias: Record<string, string>

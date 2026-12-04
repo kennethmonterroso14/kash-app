@@ -20,6 +20,8 @@ let mensajeDeFallo: string | null = null
 // Falla SOLO la primera consulta a profiles, con este mensaje (la columna
 // opcional `acento` ausente: el provider relee sin ella).
 let primerFalloPerfil: string | null = null
+// El perfil no llega nunca: para ver qué pasa con lo que llegó antes que él.
+let perfilColgado = false
 
 const CUENTAS = [
   { id: 'c1', nombre: 'BI Ahorros', tipo: 'ahorro', saldo: 150000, color: '#4ade80', activa: true },
@@ -56,7 +58,7 @@ vi.mock('../lib/supabase', () => {
     for (const m of ['select', 'eq', 'order', 'limit', 'is', 'gte', 'lte', 'in', 'update', 'insert', 'delete']) {
       q[m] = () => q
     }
-    q.maybeSingle = () => Promise.resolve({
+    q.maybeSingle = () => (tabla === 'profiles' && perfilColgado) ? new Promise(() => {}) : Promise.resolve({
       ...resultado,
       data: Array.isArray(resultado.data) ? (resultado.data[0] ?? null) : resultado.data,
     })
@@ -79,6 +81,7 @@ function Sonda() {
       <p data-testid="cuentas">{s.cuentas.length}</p>
       <p data-testid="patrimonio">{s.totalPatrimonio}</p>
       <p data-testid="tipos">{Object.keys(s.tiposCambio).sort().join(',')}</p>
+      <p data-testid="disponibles">{s.monedasDisponibles.join(',')}</p>
       <p data-testid="tarjetas">{s.tarjetas.length}</p>
       <p data-testid="cat-propias">{s.categoriasPropias.length}</p>
       <p data-testid="cat-gasto-incluye">{String(s.categoriasGasto.includes('Mascotas'))}</p>
@@ -94,6 +97,7 @@ beforeEach(() => {
   tablasQueFallan = new Set()
   mensajeDeFallo = null
   primerFalloPerfil = null
+  perfilColgado = false
   delete document.documentElement.dataset.acento
   filasPorTabla.cuentas = CUENTAS
   filasPorTabla.profiles = [{
@@ -192,7 +196,7 @@ describe('SesionProvider', () => {
     render(<SesionProvider userId="u1" email="k@test.gt"><Sonda /></SesionProvider>)
     await waitFor(() => expect(screen.getByTestId('nombre')).toHaveTextContent('Kenneth'))
     expect(screen.getByTestId('err-perfil')).toHaveTextContent('-')
-    expect(screen.getByTestId('tipos')).toHaveTextContent(/^GTQ,USD$/)
+    await waitFor(() => expect(screen.getByTestId('disponibles')).toHaveTextContent(/^USD$/))
     expect(conteo.profiles).toBe(2)
   })
 
@@ -206,9 +210,24 @@ describe('SesionProvider', () => {
       { id: 'c2', nombre: 'Euros', tipo: 'efectivo', saldo: 10000, color: '#fb923c', activa: true, moneda: 'EUR' },
     ]
     render(<SesionProvider userId="u1" email="k@test.gt"><Sonda /></SesionProvider>)
-    await waitFor(() => expect(screen.getByTestId('tipos')).toHaveTextContent(/^EUR,GTQ,USD$/))
+    await waitFor(() => expect(screen.getByTestId('disponibles')).toHaveTextContent(/^USD,EUR$/))
+    expect(screen.getByTestId('tipos')).toHaveTextContent(/^EUR,GTQ,USD$/)
     // Q1,500 + €100 a Q8.90.
     await waitFor(() => expect(screen.getByTestId('patrimonio')).toHaveTextContent('239000'))
+  })
+
+  it('si las cuentas llegan antes que el perfil, una en euros suma con el tipo por defecto y no rompe', async () => {
+    // Con el perfil por defecto sin tipo del euro, el total lanzaba en render
+    // y la pantalla entera caía en el ErrorBoundary.
+    perfilColgado = true
+    filasPorTabla.cuentas = [
+      { id: 'c1', nombre: 'BI Ahorros', tipo: 'ahorro', saldo: 150000, color: '#4ade80', activa: true, moneda: 'GTQ' },
+      { id: 'c2', nombre: 'Euros', tipo: 'efectivo', saldo: 10000, color: '#fb923c', activa: true, moneda: 'EUR' },
+    ]
+    render(<SesionProvider userId="u1" email="k@test.gt"><Sonda /></SesionProvider>)
+    await waitFor(() => expect(screen.getByTestId('patrimonio')).toHaveTextContent('239000'))
+    // Mientras tanto no se ofrece el euro: no se sabe si la base lo admite.
+    expect(screen.getByTestId('disponibles')).toHaveTextContent(/^USD$/)
   })
 
   it('el acento guardado en el perfil se aplica al cargar', async () => {

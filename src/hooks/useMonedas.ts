@@ -1,8 +1,6 @@
 import { useCallback, useMemo } from 'react'
 import { useSesion } from '../context/sesion'
-import {
-  aMonedaBase, MONEDAS_EXTRANJERAS, monedaISO, simboloMoneda, txnsEnMonedaBase, type MonedaCuenta,
-} from '../lib/finanzas'
+import { aMonedaBase, monedaISO, simboloMoneda, txnsEnMonedaBase, type MonedaCuenta } from '../lib/finanzas'
 
 /**
  * Las monedas de las cuentas, curriadas con la sesión: de qué moneda es un
@@ -15,8 +13,7 @@ const NOMBRES: Record<string, string> = { GTQ: 'quetzales', USD: 'dólares', EUR
 const UNIDADES: Record<Exclude<MonedaCuenta, 'GTQ'>, string> = { USD: 'US$1', EUR: '€1' }
 
 export function useMonedas() {
-  const { monedasCuentas, perfil, tiposCambio } = useSesion()
-  const tipoCambioUSD = perfil.tipo_cambio_usd
+  const { monedasCuentas, perfil, tiposCambio, monedasDisponibles } = useSesion()
 
   const monedaDe = useCallback(
     (cuentaId: string | null | undefined): MonedaCuenta => (cuentaId && monedasCuentas[cuentaId]) || 'GTQ',
@@ -24,7 +21,6 @@ export function useMonedas() {
   )
 
   return useMemo(() => ({
-    tipoCambioUSD,
     monedaDe,
     tiposCambio,
     enBase: (centavos: number, moneda: string | null | undefined) => aMonedaBase(centavos, moneda, tiposCambio),
@@ -45,10 +41,10 @@ export function useMonedas() {
     unidad: (moneda: MonedaCuenta) => (moneda === 'GTQ' ? '' : UNIDADES[moneda]),
     /**
      * Las monedas que se le pueden poner a una cuenta: la del perfil y las
-     * extranjeras que tienen tipo de cambio (el euro, solo con su migración).
-     * No repite la del perfil: con el perfil en dólares, "en dólares" sería
+     * extranjeras que la base admite (el euro, solo con su migración). No
+     * repite la del perfil: con el perfil en dólares, "en dólares" sería
      * convertir US$ a US$.
      */
-    monedasCuenta: ['GTQ', ...MONEDAS_EXTRANJERAS.filter(m => m !== perfil.moneda && tiposCambio[m] !== undefined)] as MonedaCuenta[],
-  }), [tipoCambioUSD, tiposCambio, monedaDe, perfil.moneda, perfil.locale])
+    monedasCuenta: ['GTQ', ...monedasDisponibles.filter(m => m !== perfil.moneda)] as MonedaCuenta[],
+  }), [tiposCambio, monedasDisponibles, monedaDe, perfil.moneda, perfil.locale])
 }

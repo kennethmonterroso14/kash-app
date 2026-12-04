@@ -56,7 +56,7 @@ interface Props {
  * deuda de la tarjeta y no en una cuenta.
  */
 export default function ModalNuevoMovimiento({ agregar, agregarTransferencia, onCerrar }: Props) {
-  const { cuentas, categoriasGasto, categoriasIngreso, coloresCategorias, resumenTCs, registrarCargo, perfil } = useSesion()
+  const { cuentas, categoriasGasto, categoriasIngreso, coloresCategorias, resumenTCs, registrarCargo } = useSesion()
   // Un <label> sin `htmlFor` no lo anuncia el lector de pantalla y tocarlo no
   // enfoca el campo. useId() da prefijos únicos por instancia del modal.
   const fmt = useMoneda()
@@ -90,10 +90,14 @@ export default function ModalNuevoMovimiento({ agregar, agregarTransferencia, on
     : monedaDeCuenta(cuentaId)
   const monedaDestino = monedaDeCuenta(transferA)
   const entreMonedas = tipo === 'transferencia' && !!transferDe && !!transferA && monedaMonto !== monedaDestino
-  const { simbolo, tiposCambio } = useMonedas()
+  const { simbolo, sufijo, unidad, tiposCambio } = useMonedas()
   const montoSugerido = entreMonedas && parseFloat(cantidad) > 0
     ? convertirMoneda(toCentavos(parseFloat(cantidad)), monedaMonto, monedaDestino, tiposCambio)
     : null
+  // Los tipos con que se sugiere lo que llega: los de las monedas extranjeras
+  // del par ("Q8.90 por €1"; de dólares a euros, los dos).
+  const tiposUsados = [monedaMonto, monedaDestino].filter(m => m !== 'GTQ')
+    .map(m => `${fmt(tiposCambio[m] ?? 0)} por ${unidad(m)}`)
 
   const cambiarTipo = (t: Tipo) => {
     setTipo(t)
@@ -222,11 +226,11 @@ export default function ModalNuevoMovimiento({ agregar, agregarTransferencia, on
             <div className="grid grid-cols-2 gap-3">
               <Campo etiqueta="De cuenta" tipo="select" required value={transferDe} onChange={e => setTransferDe(e.target.value)}>
                 <option value="">Seleccionar</option>
-                {cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}{c.moneda === 'USD' ? ' (US$)' : ''}</option>)}
+                {cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}{sufijo(c.moneda)}</option>)}
               </Campo>
               <Campo etiqueta="A cuenta" tipo="select" required value={transferA} onChange={e => setTransferA(e.target.value)}>
                 <option value="">Seleccionar</option>
-                {cuentas.filter(c => c.id !== transferDe).map(c => <option key={c.id} value={c.id}>{c.nombre}{c.moneda === 'USD' ? ' (US$)' : ''}</option>)}
+                {cuentas.filter(c => c.id !== transferDe).map(c => <option key={c.id} value={c.id}>{c.nombre}{sufijo(c.moneda)}</option>)}
               </Campo>
             </div>
             {entreMonedas && (
@@ -236,7 +240,7 @@ export default function ModalNuevoMovimiento({ agregar, agregarTransferencia, on
                 placeholder={montoSugerido !== null ? (montoSugerido / 100).toFixed(2) : '0.00'}
                 value={recibido} onChange={e => setRecibido(e.target.value)}
                 clase="tabular-nums"
-                pista={`Con el tipo de cambio de ${fmt(perfil.tipo_cambio_usd)} por US$1. Si tu banco usó otro, escribe lo que llegó.`}
+                pista={`Con ${tiposUsados.length > 1 ? 'los tipos de cambio' : 'el tipo de cambio'} de ${tiposUsados.join(' y ')}. Si tu banco usó otro, escribe lo que llegó.`}
               />
             )}
             <Campo
@@ -266,7 +270,7 @@ export default function ModalNuevoMovimiento({ agregar, agregarTransferencia, on
                 </Campo>
               ) : (
                 <Campo etiqueta="Cuenta" tipo="select" value={cuentaId} onChange={e => setCuentaId(e.target.value)}>
-                  {cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}{c.moneda === 'USD' ? ' (US$)' : ''}</option>)}
+                  {cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}{sufijo(c.moneda)}</option>)}
                 </Campo>
               )}
             </div>

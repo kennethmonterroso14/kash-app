@@ -29,8 +29,10 @@ export function sesionFalsa(perfil: Partial<Perfil> = {}, errorPerfil: string | 
     totalPatrimonio: 0,
     monedasCuentas: {},
     monedaCuentasDisponible: true,
-    // Del perfil, como en el provider: con `tipo_cambio_eur` trae euros.
+    // Del perfil, como en el provider.
     tiposCambio: tiposCambioDe(completo),
+    // Una base con todas las migraciones; un test sin el euro lo sobrescribe.
+    monedasDisponibles: ['USD', 'EUR'],
     categoriasGasto: [],
     categoriasIngreso: [],
     coloresCategorias: {},

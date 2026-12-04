@@ -3,7 +3,7 @@ import { render, screen, cleanup } from '@testing-library/react'
 import { sesionFalsa } from '../test/sesionFalsa'
 import { ConSesion } from '../test/ConSesion'
 import { useMonedas } from './useMonedas'
-import type { Perfil } from '../context/sesion'
+import type { Perfil, Sesion } from '../context/sesion'
 
 /**
  * Qué monedas se le pueden poner a una cuenta y cómo se nombran: el euro solo
@@ -23,13 +23,14 @@ function Sonda() {
   )
 }
 
-const montar = (perfil: Partial<Perfil>) => render(<ConSesion sesion={sesionFalsa(perfil)}><Sonda /></ConSesion>)
+const montar = (perfil: Partial<Perfil>, monedasDisponibles: Sesion['monedasDisponibles'] = ['USD', 'EUR']) =>
+  render(<ConSesion sesion={{ ...sesionFalsa(perfil), monedasDisponibles }}><Sonda /></ConSesion>)
 
 afterEach(() => cleanup())
 
 describe('useMonedas', () => {
-  it('con el tipo del euro ofrece quetzales, dólares y euros', () => {
-    montar({ tipo_cambio_eur: 890 })
+  it('con la base al día ofrece quetzales, dólares y euros', () => {
+    montar({})
     expect(screen.getByTestId('ofrecidas')).toHaveTextContent('GTQ,USD,EUR')
     expect(screen.getByTestId('nombres')).toHaveTextContent('quetzales,dólares,euros')
     expect(screen.getByTestId('sufijos')).toHaveTextContent('[][ (US$)][ (€)]')
@@ -37,7 +38,7 @@ describe('useMonedas', () => {
   })
 
   it('sin la migración del euro no lo ofrece', () => {
-    montar({})
+    montar({}, ['USD'])
     expect(screen.getByTestId('ofrecidas')).toHaveTextContent(/^GTQ,USD$/)
   })
 

@@ -23,9 +23,7 @@ const COLUMNAS = {
 export function useTipoCambio(moneda: MonedaExtranjera = 'USD') {
   const { userId, perfil, error, refrescar } = useSesion()
   const columnas = COLUMNAS[moneda]
-  // El del euro es null solo sin su migración, y entonces no hay cuentas en
-  // euros que lo pidan.
-  const centavos = perfil[columnas.valor] ?? 0
+  const centavos = perfil[columnas.valor]
   // Si el perfil no cargó, la fecha queda en null y la UI lo marca "sin
   // verificar" en lugar de presentar el default como vigente.
   const fecha = error.perfil ? null : perfil[columnas.fecha]
