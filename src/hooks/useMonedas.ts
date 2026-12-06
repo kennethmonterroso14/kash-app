@@ -40,6 +40,12 @@ export function useMonedas() {
       const iso = monedaISO(moneda, perfil.moneda)
       return NOMBRES[iso] ?? iso
     },
+    /** El mismo nombre para una etiqueta o un segmento: "Dólares", "Quetzales". */
+    etiqueta: (moneda: MonedaCuenta) => {
+      const iso = monedaISO(moneda, perfil.moneda)
+      const n = NOMBRES[iso] ?? iso
+      return n.charAt(0).toUpperCase() + n.slice(1)
+    },
     /** Lo que va junto al nombre de una cuenta en una lista: " (US$)", " (€)", o nada. */
     sufijo: (moneda: MonedaCuenta) => (moneda === 'GTQ' ? '' : ` (${UNIDAD_MONEDA[moneda].slice(0, -1)})`),
     /** Una unidad, para citar un tipo de cambio: "US$1", "€1". */

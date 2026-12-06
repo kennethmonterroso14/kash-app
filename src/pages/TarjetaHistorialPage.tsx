@@ -3,13 +3,16 @@ import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import Aviso from '../components/Aviso'
 import Hoja from '../components/Hoja'
+import Segmentado from '../components/Segmentado'
 import TituloGrande from '../components/TituloGrande'
 import { IconoChevron, IconoDocumento } from '../components/iconos'
 import EstadoVacio from '../components/EstadoVacio'
-import { useCiclosTC, type CicloTC, type TransaccionCiclo } from '../hooks/useCiclosTC'
+import { montoEnTarjeta, useCiclosTC, type CicloTC, type TransaccionCiclo } from '../hooks/useCiclosTC'
 import { useMoneda } from '../hooks/useMoneda'
+import { useMonedas } from '../hooks/useMonedas'
 import { useSesion } from '../context/sesion'
 import { diaEn } from '../lib/constants'
+import type { MonedaCuenta } from '../lib/finanzas'
 
 const MESES_LOCAL = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -36,11 +39,17 @@ function formatPeriodo(inicio: string, cierre: string): string {
 
 export default function TarjetaHistorialPage() {
   const fmt = useMoneda()
+  const { etiqueta } = useMonedas()
   const { id: tarjetaId = '' } = useParams<{ id: string }>()
   const { userId, tarjetas, perfil } = useSesion()
-  const { ciclos, loading, error, fetchTransaccionesCiclo } = useCiclosTC(userId, tarjetaId)
-
   const tc = tarjetas.find(t => t.id === tarjetaId)
+
+  // Una bimoneda tiene dos historiales: el saldo en dólares es otra fila, con
+  // sus propios ciclos (que cierran junto con los de la tarjeta).
+  const [moneda, setMoneda] = useState<MonedaCuenta>('GTQ')
+  const idCiclos = moneda === 'USD' && tc?.dolares ? tc.dolares.id : tarjetaId
+  const { ciclos, loading, error, fetchTransaccionesCiclo } = useCiclosTC(userId, idCiclos)
+  const dinero = (centavos: number) => fmt(centavos, moneda)
 
   // Modal de transacciones
   const [cicloSelId, setCicloSelId]   = useState<string | null>(null)
@@ -68,17 +77,10 @@ export default function TarjetaHistorialPage() {
   const cicloSel = ciclos.find(c => c.id === cicloSelId) ?? null
 
   // Totales del modal separados por tipo: sumar cargos y pagos juntos daría un
-  // número sin significado (y contradiría las métricas del ciclo).
-  const cargosModal = txns.reduce((s, t) => t.tipo === 'gasto_tc' ? s + Math.abs(t.cantidad) : s, 0)
-  const pagosModal  = txns.reduce((s, t) => t.tipo === 'pago_tc'  ? s + Math.abs(t.cantidad) : s, 0)
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-32">
-        <p className="text-textDim text-sm">Cargando...</p>
-      </div>
-    )
-  }
+  // número sin significado (y contradiría las métricas del ciclo). En la moneda
+  // de la tarjeta: un pago desde otra moneda cuenta lo que bajó la deuda.
+  const cargosModal = txns.reduce((s, t) => t.tipo === 'gasto_tc' ? s + montoEnTarjeta(t) : s, 0)
+  const pagosModal  = txns.reduce((s, t) => t.tipo === 'pago_tc'  ? s + montoEnTarjeta(t) : s, 0)
 
   return (
     <div className="max-w-lg mx-auto px-4 pb-6">
@@ -91,11 +93,28 @@ export default function TarjetaHistorialPage() {
         />
       </div>
 
+      {tc?.dolares && (
+        <div className="mb-4">
+          <Segmentado
+            opciones={(['GTQ', 'USD'] as const).map(id => ({ id, etiqueta: etiqueta(id) }))}
+            valor={moneda} onCambiar={setMoneda} etiqueta="Moneda del estado de cuenta"
+          />
+        </div>
+      )}
+
+      {/* Dentro de la página y no en su lugar: al cambiar de moneda el título y
+          el control se quedan, y solo la lista espera. */}
+      {loading && (
+        <div className="flex items-center justify-center h-32">
+          <p className="text-textDim text-sm">Cargando...</p>
+        </div>
+      )}
+
       {error && (
         <Aviso clase="mb-4">{error}</Aviso>
       )}
 
-      {ciclos.length === 0 && !loading && !error && (
+      {!loading && ciclos.length === 0 && !error && (
         <EstadoVacio
           icono={<IconoDocumento size={26} />}
           titulo="Sin ciclos registrados"
@@ -105,7 +124,7 @@ export default function TarjetaHistorialPage() {
 
       {/* Lista de ciclos */}
       <div className="flex flex-col gap-3">
-        {ciclos.map(ciclo => {
+        {!loading && ciclos.map(ciclo => {
           const badge = ESTADO_BADGE[ciclo.estado] ?? ESTADO_BADGE['cerrado']
           return (
             <div key={ciclo.id} className="vidrio-panel rounded-tarjeta p-4">
@@ -138,19 +157,19 @@ export default function TarjetaHistorialPage() {
                 <div className="bg-vidrio-relleno rounded-control p-2.5 text-center">
                   <p className="text-textDim text-xs mb-0.5">Cargos</p>
                   <p className="text-danger tabular-nums font-semibold text-xs">
-                    {fmt(ciclo.total_cargos)}
+                    {dinero(ciclo.total_cargos)}
                   </p>
                 </div>
                 <div className="bg-vidrio-relleno rounded-control p-2.5 text-center">
                   <p className="text-textDim text-xs mb-0.5">Pagos</p>
                   <p className="text-success tabular-nums font-semibold text-xs">
-                    {fmt(ciclo.total_pagos)}
+                    {dinero(ciclo.total_pagos)}
                   </p>
                 </div>
                 <div className="bg-vidrio-relleno rounded-control p-2.5 text-center">
                   <p className="text-textDim text-xs mb-0.5">Saldo</p>
                   <p className={`tabular-nums font-semibold text-xs ${ciclo.saldo_final > 0 ? 'text-warning' : 'text-text'}`}>
-                    {fmt(ciclo.saldo_final)}
+                    {dinero(ciclo.saldo_final)}
                   </p>
                 </div>
               </div>
@@ -197,7 +216,7 @@ export default function TarjetaHistorialPage() {
                   <p className="text-textDim text-xs">{tx.categoria} · {tx.fecha}</p>
                 </div>
                 <p className={`tabular-nums text-sm font-semibold flex-shrink-0 ${tx.cantidad < 0 ? 'text-danger' : 'text-success'}`}>
-                  {tx.cantidad < 0 ? '−' : '+'}{fmt(Math.abs(tx.cantidad))}
+                  {tx.cantidad < 0 ? '−' : '+'}{dinero(montoEnTarjeta(tx))}
                 </p>
               </div>
             ))}
@@ -212,14 +231,14 @@ export default function TarjetaHistorialPage() {
               <div className="flex justify-between">
                 <span className="text-textDim text-xs">Cargos</span>
                 <span className="tabular-nums text-sm text-danger font-semibold">
-                  {fmt(cargosModal)}
+                  {dinero(cargosModal)}
                 </span>
               </div>
               {pagosModal > 0 && (
                 <div className="flex justify-between">
                   <span className="text-textDim text-xs">Pagos</span>
                   <span className="tabular-nums text-sm text-success font-semibold">
-                    {fmt(pagosModal)}
+                    {dinero(pagosModal)}
                   </span>
                 </div>
               )}

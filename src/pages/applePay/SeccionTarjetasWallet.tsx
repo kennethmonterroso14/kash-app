@@ -57,7 +57,7 @@ export default function SeccionTarjetasWallet() {
       )}
       {tarjetas.length > 0 && (
         <optgroup label="Tarjetas de crédito (cargo)">
-          {tarjetas.map(t => <option key={t.id} value={`t:${t.id}`}>{t.nombre}</option>)}
+          {tarjetas.map(t => <option key={t.id} value={`t:${t.id}`}>{t.nombre}{t.dolares ? ' (Q y US$)' : ''}</option>)}
         </optgroup>
       )}
     </>
@@ -97,6 +97,9 @@ export default function SeccionTarjetasWallet() {
       <p className="text-textDim text-[13px] mb-3">
         Escribe cada nombre exactamente como aparece en Wallet y elige adónde van sus pagos. Si llega un pago
         de una tarjeta que no está aquí, aparece sola para que la asignes (ese pago no se registra).
+        {tarjetas.some(t => t.dolares) && (
+          ' Una tarjeta bimoneda se asigna una sola vez: lo que pagues en dólares o en euros va a su saldo en dólares.'
+        )}
       </p>
 
       {filas === null && !error && <p className="text-textDim text-[14px] animate-pulse">Cargando…</p>}

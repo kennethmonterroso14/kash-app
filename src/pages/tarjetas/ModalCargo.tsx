@@ -2,23 +2,30 @@ import { useState } from 'react'
 import Aviso from '../../components/Aviso'
 import Campo from '../../components/Campo'
 import Hoja from '../../components/Hoja'
+import Segmentado from '../../components/Segmentado'
 import { IconoAlerta } from '../../components/iconos'
-import { toCentavos, type TarjetaCredito } from '../../lib/finanzas'
+import { deudasTC, toCentavos, type MonedaCuenta, type TarjetaCredito } from '../../lib/finanzas'
 import { useSesion } from '../../context/sesion'
 import { useMoneda } from '../../hooks/useMoneda'
 import { useFechas } from '../../hooks/useFechas'
+import { useMonedas } from '../../hooks/useMonedas'
 
 interface Props {
   tc: TarjetaCredito
   onCerrar: () => void
 }
 
-/** Un cargo (`gasto_tc`): pega en la deuda de la tarjeta, no en una cuenta. */
+/**
+ * Un cargo (`gasto_tc`): pega en la deuda de la tarjeta, no en una cuenta. En
+ * una bimoneda se elige la moneda, y en dólares va a su saldo en dólares.
+ */
 export default function ModalCargo({ tc, onCerrar }: Props) {
   const { categoriasGasto, registrarCargo } = useSesion()
   const fmt = useMoneda()
   const fechas = useFechas()
+  const { tiposCambio, enBase, simbolo, etiqueta, unidad } = useMonedas()
 
+  const [moneda, setMoneda] = useState<MonedaCuenta>('GTQ')
   const [monto, setMonto] = useState('')
   const [cat,   setCat]   = useState(categoriasGasto[0])
   const [desc,  setDesc]  = useState('')
@@ -28,24 +35,24 @@ export default function ModalCargo({ tc, onCerrar }: Props) {
 
   const montoNum = parseFloat(monto)
   const montoValido = !isNaN(montoNum) && montoNum > 0
-  // El disponible que quedaría. Se calcula sobre el monto ya validado: pasarle
-  // un parseFloat crudo a toCentavos lo haría lanzar en pleno render.
-  const disponibleTras = montoValido
-    ? tc.limite_credito - tc.deuda_actual - toCentavos(montoNum)
-    : null
+  // El límite es uno solo: lo que se debe en dólares y un cargo en dólares lo
+  // consumen convertidos. El cargo se valúa sobre el monto ya validado:
+  // pasarle un parseFloat crudo a toCentavos lo haría lanzar en pleno render.
+  const disponible = tc.limite_credito - deudasTC(tc, tiposCambio).actual
+  const cargoEnBase = montoValido ? enBase(toCentavos(montoNum), moneda) : null
+  const disponibleTras = cargoEnBase !== null ? disponible - cargoEnBase : null
 
   const registrar = async () => {
     setErr(null)
-    if (!montoValido)  return setErr('El monto debe ser mayor a Q0')
+    if (!montoValido)  return setErr('El monto debe ser mayor a 0')
     if (!desc.trim())  return setErr('La descripción es requerida')
-    const montoCent  = toCentavos(montoNum)
-    const disponible = tc.limite_credito - tc.deuda_actual
-    if (montoCent > disponible) return setErr(`Excede el disponible (${fmt(disponible)})`)
+    if (cargoEnBase! > disponible) return setErr(`Excede el disponible (${fmt(disponible)})`)
     try {
       setGuardando(true)
       await registrarCargo({
         tarjeta_id:  tc.id,
-        monto:       montoCent,
+        moneda,
+        monto:       toCentavos(montoNum),
         descripcion: desc.trim(),
         categoria:   cat,
         fecha,
@@ -71,8 +78,13 @@ export default function ModalCargo({ tc, onCerrar }: Props) {
               <IconoAlerta size={13} className="shrink-0" /> Excede el disponible
             </p>
           )}
+          {moneda !== 'GTQ' && (
+            <p className="text-textDim text-xs mt-1 tabular-nums">
+              Con {fmt(tiposCambio[moneda] ?? 0)} por {unidad(moneda)}
+            </p>
+          )}
           {disponibleTras >= 0 &&
-            (tc.deuda_actual + toCentavos(montoNum)) / tc.limite_credito >= 0.9 && (
+            (tc.limite_credito - disponibleTras) / tc.limite_credito >= 0.9 && (
             <p className="text-warning text-xs mt-1 flex items-center gap-1">
               <IconoAlerta size={13} className="shrink-0" /> Superarás el 90% de uso de la TC
             </p>
@@ -81,8 +93,14 @@ export default function ModalCargo({ tc, onCerrar }: Props) {
       )}
 
       <div className="flex flex-col gap-3">
+        {tc.dolares && (
+          <Segmentado
+            opciones={(['GTQ', 'USD'] as const).map(id => ({ id, etiqueta: etiqueta(id) }))}
+            valor={moneda} onCambiar={setMoneda} etiqueta="Moneda del cargo"
+          />
+        )}
         <Campo
-          etiqueta="Monto (Q)" placeholder="0.00" inputMode="decimal"
+          etiqueta={`Monto (${simbolo(moneda)})`} placeholder="0.00" inputMode="decimal"
           value={monto} onChange={e => setMonto(e.target.value)}
           clase="tabular-nums"
         />

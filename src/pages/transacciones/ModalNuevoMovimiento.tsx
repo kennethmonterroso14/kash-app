@@ -71,6 +71,7 @@ export default function ModalNuevoMovimiento({ agregar, agregarTransferencia, on
   const [categoria, setCategoria] = useState(categoriasGasto[0])
   const [fecha, setFecha] = useState(fechas.hoy())
   const [cuentaId, setCuentaId] = useState(cuentas[0]?.id ?? '')
+  // El id de la tarjeta, o `id:USD` para el saldo en dólares de una bimoneda.
   const [tcId, setTcId] = useState(resumenTCs[0]?.tc.id ?? '')
   const [transferDe, setTransferDe] = useState('')
   const [transferA, setTransferA] = useState('')
@@ -83,14 +84,16 @@ export default function ModalNuevoMovimiento({ agregar, agregarTransferencia, on
   const categorias = tipo === 'ingreso' ? categoriasIngreso : categoriasGasto
 
   // El monto se escribe en la moneda de la cuenta que lo mueve: la elegida, o
-  // la de origen en una transferencia. Las tarjetas son en quetzales.
+  // la de origen en una transferencia. En un cargo, la del saldo de la tarjeta.
   const monedaDeCuenta = (id: string): MonedaCuenta => cuentas.find(c => c.id === id)?.moneda ?? 'GTQ'
-  const monedaMonto: MonedaCuenta = tipo === 'gasto_tc' ? 'GTQ'
+  const [tcBase, tcSaldo] = tcId.split(':')
+  const monedaCargo: MonedaCuenta = tcSaldo === 'USD' ? 'USD' : 'GTQ'
+  const monedaMonto: MonedaCuenta = tipo === 'gasto_tc' ? monedaCargo
     : tipo === 'transferencia' ? monedaDeCuenta(transferDe)
     : monedaDeCuenta(cuentaId)
   const monedaDestino = monedaDeCuenta(transferA)
   const entreMonedas = tipo === 'transferencia' && !!transferDe && !!transferA && monedaMonto !== monedaDestino
-  const { simbolo, sufijo, unidad, tiposCambio } = useMonedas()
+  const { simbolo, sufijo, unidad, tiposCambio, enBase } = useMonedas()
   const montoSugerido = entreMonedas && parseFloat(cantidad) > 0
     ? convertirMoneda(toCentavos(parseFloat(cantidad)), monedaMonto, monedaDestino, tiposCambio)
     : null
@@ -108,9 +111,10 @@ export default function ModalNuevoMovimiento({ agregar, agregarTransferencia, on
   // Aviso del disponible que quedaría en la TC. Sobre el monto ya validado:
   // pasarle un parseFloat crudo a toCentavos lo haría lanzar en pleno render.
   const montoNum = parseFloat(cantidad)
-  const tcSel = resumenTCs.find(r => r.tc.id === tcId)
+  // El disponible es uno solo en una bimoneda: un cargo en dólares lo consume convertido.
+  const tcSel = resumenTCs.find(r => r.tc.id === tcBase)
   const trasCargo = tipo === 'gasto_tc' && tcSel && !isNaN(montoNum) && montoNum > 0
-    ? tcSel.tc.limite_credito - tcSel.tc.deuda_actual - toCentavos(montoNum)
+    ? tcSel.resumen.disponible - enBase(toCentavos(montoNum), monedaCargo)
     : null
 
   const enviar = async (e: React.FormEvent) => {
@@ -142,7 +146,8 @@ export default function ModalNuevoMovimiento({ agregar, agregarTransferencia, on
       } else if (tipo === 'gasto_tc') {
         if (!tcId) return setErr('Selecciona una tarjeta')
         await registrarCargo({
-          tarjeta_id:  tcId,
+          tarjeta_id:  tcBase,
+          moneda:      monedaCargo,
           monto:       toCentavos(val),
           descripcion: descripcion.trim() || categoria,
           categoria,
@@ -264,9 +269,13 @@ export default function ModalNuevoMovimiento({ agregar, agregarTransferencia, on
                 <Campo etiqueta="Tarjeta" tipo="select" value={tcId} onChange={e => setTcId(e.target.value)}>
                   {resumenTCs.length === 0
                     ? <option value="">Sin tarjetas</option>
-                    : resumenTCs.map(({ tc, resumen }) => (
-                      <option key={tc.id} value={tc.id}>{tc.nombre} — {fmt(resumen.disponible)}</option>
-                    ))}
+                    : resumenTCs.flatMap(({ tc, resumen }) => [
+                      <option key={tc.id} value={tc.id}>{tc.nombre} — {fmt(resumen.disponible)}</option>,
+                      // Una bimoneda dos veces: su saldo en dólares es otra opción.
+                      ...(tc.dolares ? [
+                        <option key={`${tc.id}:USD`} value={`${tc.id}:USD`}>{tc.nombre} (US$) — {fmt(resumen.disponible)}</option>,
+                      ] : []),
+                    ])}
                 </Campo>
               ) : (
                 <Campo etiqueta="Cuenta" tipo="select" value={cuentaId} onChange={e => setCuentaId(e.target.value)}>

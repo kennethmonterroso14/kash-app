@@ -9,6 +9,8 @@ export interface TransaccionCiclo {
   id: string
   fecha: string
   cantidad: number       // centavos, negativo = gasto
+  /** En un pago desde una cuenta en otra moneda, lo que bajó la deuda (moneda de la tarjeta). */
+  cantidad_tarjeta?: number | null
   descripcion: string
   categoria: string
   tipo: string
@@ -19,6 +21,7 @@ interface TxnAtribuible {
   ciclo_id: string | null
   tipo: string
   cantidad: number       // centavos
+  cantidad_tarjeta?: number | null
   fecha: string
 }
 
@@ -36,12 +39,36 @@ function perteneceAlCiclo(
   return txn.fecha >= ciclo.fecha_inicio && txn.fecha <= ciclo.fecha_cierre
 }
 
-// Suma en centavos de |cantidad| de las transacciones de un tipo en el ciclo.
+/**
+ * Lo que un movimiento movió la deuda, en la moneda de la tarjeta: un pago
+ * desde una cuenta en otra moneda lo trae en `cantidad_tarjeta` (su `cantidad`
+ * es lo que salió de la cuenta).
+ */
+export const montoEnTarjeta = (t: { cantidad: number; cantidad_tarjeta?: number | null }): number =>
+  Math.abs(t.cantidad_tarjeta ?? t.cantidad)
+
+// Suma en centavos, en la moneda de la tarjeta, de un tipo de movimiento en el ciclo.
 function totalPorTipo(txns: TxnAtribuible[], ciclo: CicloRango, tipo: string): number {
   return txns.reduce(
-    (s, t) => (t.tipo === tipo && perteneceAlCiclo(t, ciclo) ? s + Math.abs(t.cantidad) : s),
+    (s, t) => (t.tipo === tipo && perteneceAlCiclo(t, ciclo) ? s + montoEnTarjeta(t) : s),
     0
   )
+}
+
+/**
+ * Los movimientos de TC de una tarjeta. Sin la migración de las bimoneda no
+ * existe `cantidad_tarjeta`: se relee sin ella (nada la necesita todavía).
+ */
+async function movimientosTC(userId: string, tarjetaId: string, columnas: string) {
+  const leer = (cols: string) => supabase
+    .from('transacciones')
+    .select(cols)
+    .eq('tarjeta_id', tarjetaId)
+    .eq('user_id', userId)
+    .in('tipo', ['gasto_tc', 'pago_tc'])
+    .order('fecha', { ascending: false })
+  const r = await leer(`${columnas}, cantidad_tarjeta`)
+  return r.error && /cantidad_tarjeta/.test(r.error.message) ? leer(columnas) : r
 }
 
 export function useCiclosTC(userId: string, tarjetaId: string) {
@@ -67,14 +94,9 @@ export function useCiclosTC(userId: string, tarjetaId: string) {
       // ciclos_tc.total_cargos y .total_pagos no tienen ningún writer (ni
       // trigger, ni RPC, ni cliente): siempre valen 0. Los totales se derivan
       // de las transacciones de la tarjeta, que sí son la fuente de verdad.
-      const { data: txnsData, error: txnsErr } = await supabase
-        .from('transacciones')
-        .select('ciclo_id, tipo, cantidad, fecha')
-        .eq('tarjeta_id', tarjetaId)
-        .eq('user_id', userId)
-        .in('tipo', ['gasto_tc', 'pago_tc'])
+      const { data: txnsData, error: txnsErr } = await movimientosTC(userId, tarjetaId, 'ciclo_id, tipo, cantidad, fecha')
       if (txnsErr) throw new Error(txnsErr.message)
-      const txns = (txnsData ?? []) as TxnAtribuible[]
+      const txns = (txnsData ?? []) as unknown as TxnAtribuible[]
 
       setCiclos(filas.map(c => ({
         ...c,
@@ -95,15 +117,11 @@ export function useCiclosTC(userId: string, tarjetaId: string) {
   // antiguos no traen ciclo_id y se atribuyen por rango de fechas.
   const fetchTransaccionesCiclo = async (cicloId: string): Promise<TransaccionCiclo[]> => {
     const ciclo = ciclos.find(c => c.id === cicloId)
-    const { data, error } = await supabase
-      .from('transacciones')
-      .select('id, fecha, cantidad, descripcion, categoria, tipo, ciclo_id')
-      .eq('tarjeta_id', ciclo?.tarjeta_id ?? tarjetaId)
-      .eq('user_id', userId)
-      .in('tipo', ['gasto_tc', 'pago_tc'])
-      .order('fecha', { ascending: false })
+    const { data, error } = await movimientosTC(
+      userId, ciclo?.tarjeta_id ?? tarjetaId, 'id, fecha, cantidad, descripcion, categoria, tipo, ciclo_id',
+    )
     if (error) throw new Error(`Error al cargar transacciones: ${error.message}`)
-    const filas = (data ?? []) as Array<TransaccionCiclo & { ciclo_id: string | null }>
+    const filas = (data ?? []) as unknown as Array<TransaccionCiclo & { ciclo_id: string | null }>
     if (!ciclo) return filas.filter(t => t.ciclo_id === cicloId)
     return filas.filter(t => perteneceAlCiclo(t, ciclo))
   }

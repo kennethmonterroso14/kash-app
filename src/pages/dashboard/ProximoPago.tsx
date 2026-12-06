@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import type { ResumenTC, TarjetaCredito } from '../../lib/finanzas'
+import { deudaPorMoneda, type ResumenTC, type TarjetaCredito } from '../../lib/finanzas'
 import { useMoneda } from '../../hooks/useMoneda'
 import { IconoChevron, IconoTarjetas } from '../../components/iconos'
 
@@ -30,7 +30,7 @@ export default function ProximoPago({ tc, resumen }: Props) {
       <span className="flex-1 min-w-0">
         <span className="block text-text text-[15px] font-semibold truncate">{tc.nombre} · pagar {cuando}</span>
         <span className="block text-textDim text-[13px] tabular-nums">
-          {fmt(tc.deuda_ciclo_anterior)} antes del día {tc.dia_pago}
+          {deudaPorMoneda(tc, 'anterior').map(d => fmt(d.centavos, d.moneda)).join(' + ')} antes del día {tc.dia_pago}
         </span>
       </span>
       <IconoChevron direccion="der" size={18} className="text-textDim shrink-0" />

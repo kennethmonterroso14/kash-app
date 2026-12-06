@@ -3,6 +3,7 @@ import Aviso from '../../components/Aviso'
 import BotonConfirmar from '../../components/BotonConfirmar'
 import Campo from '../../components/Campo'
 import Hoja from '../../components/Hoja'
+import Segmentado from '../../components/Segmentado'
 import { crearCuentaConSaldo } from '../../lib/altaCuenta'
 import { toCentavos, type MonedaCuenta } from '../../lib/finanzas'
 import { useSesion } from '../../context/sesion'
@@ -37,14 +38,13 @@ interface Props {
 
 export default function ModalCuenta({ cuenta, onCerrar }: Props) {
   const { userId, refrescar, actualizarCuenta, eliminarCuenta, monedaCuentasDisponible } = useSesion()
-  const { simbolo: simboloDe, nombre: nombreMoneda, monedasCuenta } = useMonedas()
-  const mayuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+  const { simbolo: simboloDe, nombre: nombreMoneda, etiqueta: etiquetaMoneda, monedasCuenta } = useMonedas()
   // Las que se ofrecen, más la que la cuenta ya tiene aunque hoy no se ofrezca
   // (por ejemplo, en dólares con el perfil en dólares): para poder devolverla.
   const opciones: MonedaCuenta[] = cuenta && !monedasCuenta.includes(cuenta.moneda)
     ? [...monedasCuenta, cuenta.moneda]
     : monedasCuenta
-  const monedas = opciones.map(id => ({ id, etiqueta: mayuscula(nombreMoneda(id)) }))
+  const monedas = opciones.map(id => ({ id, etiqueta: etiquetaMoneda(id) }))
   const fechas = useFechas()
   const fmt = useMoneda()
   const editando = !!cuenta
@@ -132,22 +132,7 @@ export default function ModalCuenta({ cuenta, onCerrar }: Props) {
         {monedaCuentasDisponible && monedas.length > 1 && (
           <div>
             <p className="text-textDim text-xs mb-2 tracking-micro">Moneda</p>
-            <div role="radiogroup" aria-label="Moneda de la cuenta" className="flex gap-1 bg-vidrio-relleno rounded-full p-1">
-              {monedas.map(m => (
-                <button
-                  key={m.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={moneda === m.id}
-                  onClick={() => setMoneda(m.id)}
-                  className={`flex-1 h-9 rounded-full text-[14px] transition-colors duration-rapida ${
-                    moneda === m.id ? 'bg-vidrio-segmento shadow-chip text-text font-semibold' : 'text-textDim font-medium'
-                  }`}
-                >
-                  {m.etiqueta}
-                </button>
-              ))}
-            </div>
+            <Segmentado opciones={monedas} valor={moneda} onCambiar={setMoneda} etiqueta="Moneda de la cuenta" />
           </div>
         )}
 
