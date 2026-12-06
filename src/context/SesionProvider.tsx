@@ -162,6 +162,7 @@ export function SesionProvider(
     cuentas: cuentas.cuentas,
     totalPatrimonio: calcTotalCuentas(cuentas.cuentas, tiposCambio),
     monedasCuentas: cuentas.monedas,
+    monedasTarjetas: tarjetas.monedas,
     monedaCuentasDisponible: cuentas.monedaDisponible,
     tiposCambio,
     monedasDisponibles,
@@ -172,6 +173,7 @@ export function SesionProvider(
     tarjetas: tarjetas.tarjetas,
     resumenTCs,
     totalDeuda: calcDeudaTotalTC(tarjetas.tarjetas, tiposCambio),
+    tarjetasBimoneda: tarjetas.bimoneda,
     cargando: {
       perfil: perfilCargando,
       cuentas: cuentas.loading,

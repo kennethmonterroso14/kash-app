@@ -1,10 +1,36 @@
 // src/hooks/useTarjetas.ts
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
-import { calcFechasCiclo, type TarjetaCredito } from '../lib/finanzas'
+import {
+  agruparLadosTC, calcFechasCiclo, comoMonedaCuenta, type MonedaCuenta, type TarjetaCredito,
+} from '../lib/finanzas'
 import { ahoraEn } from '../lib/constants'
 
 export type { TarjetaCredito }
+
+const COLUMNAS = 'id, nombre, banco, ultimos_4, limite_credito, deuda_actual, deuda_ciclo_anterior, dia_cierre, dia_pago, color, activa, moneda'
+
+/**
+ * TODAS las filas de `tarjetas_credito` del usuario: también las archivadas
+ * (sus movimientos siguen en el historial, y para mostrarlos hay que saber su
+ * moneda) y los lados en dólares de las bimoneda, sueltos — `agruparLadosTC`
+ * los cuelga de su tarjeta. Sin la migración de las bimoneda se relee sin
+ * `tarjeta_principal_id`, como `cuentas.moneda`: todas son de una moneda.
+ */
+export async function leerTarjetas(userId: string): Promise<
+  { filas: TarjetaCredito[]; bimoneda: boolean; error: null } | { filas: null; bimoneda: boolean; error: string }
+> {
+  const leer = (columnas: string) =>
+    supabase.from('tarjetas_credito').select(columnas).eq('user_id', userId).order('created_at')
+  let { data, error } = await leer(`${COLUMNAS}, tarjeta_principal_id`)
+  const bimoneda = !(error && /tarjeta_principal_id/.test(error.message))
+  if (!bimoneda) ({ data, error } = await leer(COLUMNAS))
+  // `throw error` perdía la causa: el objeto de PostgREST no es instanceof
+  // Error. Se devuelve el mensaje y el que llama decide.
+  if (error) return { filas: null, bimoneda, error: error.message }
+  const filas = ((data ?? []) as unknown as TarjetaCredito[]).map(f => ({ ...f, moneda: comoMonedaCuenta(f.moneda) }))
+  return { filas, bimoneda, error: null }
+}
 
 // 'YYYY-MM-DD' → día siguiente, operando sobre los campos de calendario de la
 // cadena (nunca sobre `new Date()` del navegador) para no correrse de zona.
@@ -29,24 +55,21 @@ function fechaCalendario(fecha: string): Date {
  * que él mismo provee. El provider le pasa `perfil.zona_horaria`.
  */
 export function useTarjetas(userId: string, zonaHoraria: string) {
-  const [tarjetas, setTarjetas] = useState<TarjetaCredito[]>([])
+  // Todas las filas, como vienen de la base (ver leerTarjetas).
+  const [filas, setFilas]       = useState<TarjetaCredito[]>([])
+  // false = la base no tiene la migración de las bimoneda: no se ofrecen.
+  const [bimoneda, setBimoneda] = useState(true)
   const [loading, setLoading]   = useState(true)
   const [error, setError]       = useState<string | null>(null)
 
   const cargar = useCallback(async () => {
     try {
       setLoading(true)
-      const { data, error } = await supabase
-        .from('tarjetas_credito')
-        .select('id, nombre, banco, ultimos_4, limite_credito, deuda_actual, deuda_ciclo_anterior, dia_cierre, dia_pago, color, activa')
-        .eq('user_id', userId)
-        .eq('activa', true)
-        .order('created_at')
-      // `throw error` perdía la causa: el objeto de PostgREST no es
-      // instanceof Error, así que el catch caía al mensaje genérico y el
-      // motivo real (red, RLS, columna faltante) quedaba invisible.
-      if (error) throw new Error(error.message)
-      setTarjetas(data ?? [])
+      const r = await leerTarjetas(userId)
+      if (r.error !== null) throw new Error(r.error)
+      setFilas(r.filas)
+      setBimoneda(r.bimoneda)
+      setError(null)
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Error al cargar tarjetas')
     } finally {
@@ -56,7 +79,54 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
 
   useEffect(() => { cargar() }, [cargar])
 
-  const agregarTC = async (input: {
+  // Las que se muestran: las activas, cada una con su lado en dólares colgado.
+  const tarjetas = useMemo(() => agruparLadosTC(filas.filter(f => f.activa)), [filas])
+  // La moneda de CADA fila, también archivadas: un cargo viejo del lado en
+  // dólares se sigue mostrando en dólares.
+  const monedas = useMemo(
+    () => Object.fromEntries(filas.map(f => [f.id, f.moneda ?? 'GTQ'])) as Record<string, MonedaCuenta>,
+    [filas],
+  )
+
+  /** La fila de una moneda de la tarjeta: ella misma, o su lado en dólares. */
+  const filaDe = (tarjetaId: string, moneda: MonedaCuenta = 'GTQ'): TarjetaCredito => {
+    const tc = tarjetas.find(t => t.id === tarjetaId)
+    if (!tc) throw new Error('Tarjeta no encontrada')
+    if (moneda === 'GTQ') return tc
+    if (moneda === 'USD' && tc.dolares) return tc.dolares
+    throw new Error('Esta tarjeta no tiene saldo en dólares. Actívalo editándola.')
+  }
+
+  /**
+   * El lado en dólares de una tarjeta: se reactiva el que estaba apagado (sus
+   * movimientos siguen siendo suyos) o se crea. Los datos compartidos los
+   * copia el trigger de la base; se mandan igual porque las columnas son
+   * NOT NULL.
+   */
+  const activarDolares = async (tc: TarjetaCredito) => {
+    const apagado = filas.find(f => f.tarjeta_principal_id === tc.id && f.moneda === 'USD')
+    const { error } = apagado
+      ? await supabase.from('tarjetas_credito').update({ activa: true }).eq('id', apagado.id)
+      : await supabase.from('tarjetas_credito').insert({
+          user_id: userId, tarjeta_principal_id: tc.id, moneda: 'USD',
+          nombre: tc.nombre, limite_credito: tc.limite_credito, dia_cierre: tc.dia_cierre, dia_pago: tc.dia_pago,
+        })
+    if (error) throw new Error(`No se pudo activar el saldo en dólares: ${error.message}`)
+  }
+
+  /** Apagar el lado en dólares: con deuda no se puede; sin movimientos se borra. */
+  const apagarDolares = async (lado: TarjetaCredito) => {
+    const { count, error: contarErr } = await supabase
+      .from('transacciones').select('id', { count: 'exact', head: true }).eq('tarjeta_id', lado.id)
+    if (contarErr) throw new Error(`No se pudo apagar el saldo en dólares: ${contarErr.message}`)
+    const { error } = (count ?? 0) > 0
+      ? await supabase.from('tarjetas_credito').update({ activa: false }).eq('id', lado.id)
+      : await supabase.from('tarjetas_credito').delete().eq('id', lado.id)
+    if (error) throw new Error(`No se pudo apagar el saldo en dólares: ${error.message}`)
+  }
+
+  // `dolares`: la tarjeta es bimoneda (lleva un saldo aparte en dólares).
+  const agregarTC = async ({ dolares, ...input }: {
     nombre: string
     banco?: string
     ultimos_4?: string
@@ -64,6 +134,7 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
     dia_cierre: number
     dia_pago: number
     color?: string
+    dolares?: boolean
   }) => {
     if (!input.nombre.trim())                            throw new Error('El nombre es requerido')
     if (input.limite_credito <= 0)                       throw new Error('El límite debe ser mayor a Q0')
@@ -73,14 +144,19 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
     const { data, error } = await supabase
       .from('tarjetas_credito')
       .insert({ ...input, user_id: userId })
-      .select('id, nombre, banco, ultimos_4, limite_credito, deuda_actual, deuda_ciclo_anterior, dia_cierre, dia_pago, color, activa')
+      .select(COLUMNAS)
       .single()
     if (error) throw new Error(`Error al guardar: ${error.message}`)
-    setTarjetas(prev => [...prev, data])
-    return data
+    try {
+      if (dolares) await activarDolares(data as unknown as TarjetaCredito)
+    } catch (e: unknown) {
+      throw new Error(`La tarjeta se agregó, pero no su saldo en dólares. Edítala para activarlo. (${e instanceof Error ? e.message : e})`)
+    } finally {
+      await cargar()
+    }
   }
 
-  const actualizarTC = async (id: string, updates: {
+  const actualizarTC = async (id: string, { dolares, ...updates }: {
     nombre?: string
     banco?: string
     ultimos_4?: string
@@ -88,28 +164,41 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
     dia_cierre?: number
     dia_pago?: number
     color?: string
+    /** Prender o apagar el saldo en dólares. Ausente = no se toca. */
+    dolares?: boolean
   }) => {
     if (updates.nombre !== undefined && !updates.nombre.trim())            throw new Error('El nombre es requerido')
     if (updates.limite_credito !== undefined && updates.limite_credito <= 0) throw new Error('El límite debe ser mayor a Q0')
     if (updates.dia_cierre !== undefined && (updates.dia_cierre < 1 || updates.dia_cierre > 31)) throw new Error('Día de cierre inválido')
     if (updates.dia_pago   !== undefined && (updates.dia_pago   < 1 || updates.dia_pago   > 31)) throw new Error('Día de pago inválido')
 
-    const { data, error } = await supabase
-      .from('tarjetas_credito')
-      .update(updates)
-      .eq('id', id)
-      .select('id, nombre, banco, ultimos_4, limite_credito, deuda_actual, deuda_ciclo_anterior, dia_cierre, dia_pago, color, activa')
-      .single()
+    const tc = tarjetas.find(t => t.id === id)
+    const lado = tc?.dolares
+    // Antes de escribir nada: apagar el saldo en dólares con deuda dejaría esa
+    // deuda fuera de la app. (La hoja ya lo dice con el monto; esto es la red.)
+    if (dolares === false && lado && lado.deuda_actual + lado.deuda_ciclo_anterior > 0) {
+      throw new Error('Primero paga el saldo en dólares: apagarlo lo dejaría fuera de la app.')
+    }
+
+    const { error } = await supabase.from('tarjetas_credito').update(updates).eq('id', id)
     if (error) throw new Error(`Error al actualizar: ${error.message}`)
-    setTarjetas(prev => prev.map(tc => tc.id === id ? data : tc))
-    return data
+    try {
+      if (dolares === true && tc && !lado) await activarDolares({ ...tc, ...updates })
+      if (dolares === false && lado) await apagarDolares(lado)
+    } finally {
+      await cargar()
+    }
   }
 
+  // Si la tarjeta (o su lado en dólares) tiene movimientos se archiva, y el
+  // trigger archiva el lado; si no, se borra, y el lado se va con ella.
   const archivarTC = async (id: string) => {
+    const tc = tarjetas.find(t => t.id === id)
+    const ids = [id, ...(tc?.dolares ? [tc.dolares.id] : [])]
     const { count } = await supabase
       .from('transacciones')
       .select('id', { count: 'exact', head: true })
-      .eq('tarjeta_id', id)
+      .in('tarjeta_id', ids)
     if ((count ?? 0) > 0) {
       const { error } = await supabase.from('tarjetas_credito').update({ activa: false }).eq('id', id)
       if (error) throw new Error(`Error al archivar: ${error.message}`)
@@ -117,7 +206,7 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
       const { error } = await supabase.from('tarjetas_credito').delete().eq('id', id)
       if (error) throw new Error(`Error al eliminar: ${error.message}`)
     }
-    setTarjetas(prev => prev.filter(tc => tc.id !== id))
+    await cargar()
   }
 
   const cerrarCiclo = async (tcId: string) => {
@@ -217,14 +306,14 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
   // el estado anterior) el pago entero cae en el ciclo ABIERTO, y marcarlo
   // contra un ciclo cerrado inflaba un estado de cuenta que no se tocó.
   const cicloDelPago = async (
-    tarjetaId: string,
+    fila: TarjetaCredito,
     fecha: string,
     monto: number,
   ): Promise<string | null> => {
     const { data, error } = await supabase
       .from('ciclos_tc')
       .select('id, estado, fecha_inicio, fecha_cierre')
-      .eq('tarjeta_id', tarjetaId)
+      .eq('tarjeta_id', fila.id)
       .eq('user_id', userId)
       .order('fecha_inicio', { ascending: false })
       .limit(12)
@@ -239,7 +328,7 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
       (c: { fecha_inicio: string; fecha_cierre: string }) =>
         fecha >= c.fecha_inicio && fecha <= c.fecha_cierre
     )
-    const deudaAnterior = tarjetas.find(t => t.id === tarjetaId)?.deuda_ciclo_anterior ?? 0
+    const deudaAnterior = fila.deuda_ciclo_anterior
 
     // Nada facturado pendiente: el pago completo baja el ciclo abierto.
     if (deudaAnterior <= 0) return porRango?.id ?? null
@@ -256,28 +345,29 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
     return porRango?.id ?? null
   }
 
-  // Registrar un cargo en la TC.
-  // Auto-crea el ciclo abierto si no existe para esta TC.
+  // Registrar un cargo en la TC, en una de sus monedas: en dólares va a su
+  // lado en dólares. Auto-crea el ciclo abierto si no existe.
   const registrarCargo = async (input: {
     tarjeta_id: string
-    monto: number        // centavos, positivo
+    /** 'USD' = al saldo en dólares de una bimoneda. Por defecto, la tarjeta. */
+    moneda?: MonedaCuenta
+    monto: number        // centavos de esa moneda, positivo
     descripcion: string
     categoria: string
     fecha: string
   }) => {
-    // 1. Buscar la TC para obtener dia_cierre y dia_pago
-    const tc = tarjetas.find(t => t.id === input.tarjeta_id)
-    if (!tc) throw new Error('Tarjeta no encontrada')
+    // 1. La fila de esa moneda (sus fechas son las de la tarjeta)
+    const fila = filaDe(input.tarjeta_id, input.moneda)
 
     // 2. Ciclo abierto (se crea si hace falta)
-    const cicloId = await obtenerCicloAbierto(tc)
+    const cicloId = await obtenerCicloAbierto(fila)
 
     // 3. Insertar la transacción con ciclo_id
     const { error } = await supabase
       .from('transacciones')
       .insert({
         user_id:     userId,
-        tarjeta_id:  input.tarjeta_id,
+        tarjeta_id:  fila.id,
         ciclo_id:    cicloId,
         cantidad:    -Math.abs(input.monto),
         descripcion: input.descripcion,
@@ -293,20 +383,33 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
   // Debita la cuenta bancaria Y reduce deuda_ciclo_anterior (vía trigger)
   const registrarPago = async (input: {
     tarjeta_id: string
-    monto: number        // centavos, positivo
+    /** Qué saldo se paga: 'USD' = el de dólares de una bimoneda. */
+    moneda?: MonedaCuenta
+    monto: number        // centavos de la moneda del saldo, positivo: lo que baja la deuda
     cuenta_id: string
+    /**
+     * Lo que salió de la cuenta, en SU moneda, cuando es otra que la del saldo
+     * (el banco convirtió). Ausente = la misma moneda: sale `monto`.
+     */
+    montoCuenta?: number
     fecha: string
   }) => {
-    const cicloId = await cicloDelPago(input.tarjeta_id, input.fecha, Math.abs(input.monto))
+    const fila = filaDe(input.tarjeta_id, input.moneda)
+    const entreMonedas = input.montoCuenta !== undefined
+    const cicloId = await cicloDelPago(fila, input.fecha, Math.abs(input.monto))
     const { error } = await supabase
       .from('transacciones')
       .insert({
         user_id:     userId,
         cuenta_id:   input.cuenta_id,
-        tarjeta_id:  input.tarjeta_id,
+        tarjeta_id:  fila.id,
         ciclo_id:    cicloId,
-        cantidad:    -Math.abs(input.monto),   // negativo = sale de la cuenta
-        descripcion: 'Pago tarjeta de crédito',
+        // Negativo = sale de la cuenta. Entre monedas, la cuenta baja lo que
+        // salió y la deuda lo que se pagó (`cantidad_tarjeta`); la columna solo
+        // va cuando hace falta, para no pedirla a una base sin la migración.
+        cantidad:    -Math.abs(entreMonedas ? input.montoCuenta! : input.monto),
+        ...(entreMonedas && { cantidad_tarjeta: -Math.abs(input.monto) }),
+        descripcion: fila.moneda === 'USD' ? 'Pago tarjeta de crédito (US$)' : 'Pago tarjeta de crédito',
         categoria:   'Pago Deudas',
         tipo:        'pago_tc',
         fecha:       input.fecha,
@@ -317,6 +420,8 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
 
   return {
     tarjetas,
+    monedas,
+    bimoneda,
     loading,
     error,
     agregarTC,

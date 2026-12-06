@@ -56,7 +56,7 @@ export default function TransaccionesPage() {
   }), [txns, filtros])
   // El neto del día suma en quetzales; las filas se muestran en su moneda.
   const grupos = useMemo(
-    () => agruparPorDia(filtrados, t => enBase(t.cantidad, monedaDe(t.cuenta_id))),
+    () => agruparPorDia(filtrados, t => enBase(t.cantidad, monedaDe(t))),
     [filtrados, enBase, monedaDe],
   )
   const hoy = fechas.hoy()
@@ -64,8 +64,12 @@ export default function TransaccionesPage() {
   const exportar = () => descargarCSV(
     construirCSV(filtrados, {
       cuenta:  id => cuentas.find(c => c.id === id)?.nombre ?? id,
-      tarjeta: id => resumenTCs.find(r => r.tc.id === id)?.tc.nombre ?? id,
-      moneda:  id => iso(monedaDe(id)),
+      tarjeta: id => {
+        // El lado en dólares de una bimoneda se nombra por su tarjeta.
+        const tc = resumenTCs.find(r => r.tc.id === id || r.tc.dolares?.id === id)?.tc
+        return !tc ? id : tc.id === id ? tc.nombre : `${tc.nombre} (US$)`
+      },
+      moneda:  t => iso(monedaDe(t)),
     }),
     `vorta_${mes}.csv`,
   )

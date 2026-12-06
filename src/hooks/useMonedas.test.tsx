@@ -52,4 +52,24 @@ describe('useMonedas', () => {
     montar({ moneda: 'HNL', locale: 'es-HN', tipo_cambio_eur: 2900 })
     expect(screen.getByTestId('nombres')).toHaveTextContent(/^HNL,dólares,euros$/)
   })
+
+  it('un cargo sin cuenta está en la moneda de su tarjeta, y suma convertido', () => {
+    function SondaMovimiento() {
+      const { monedaDe, txnsEnBase } = useMonedas()
+      const cargo = { cantidad: -1500, cuenta_id: null, tarjeta_id: 'visa-usd' }
+      // Un pago al lado en dólares desde quetzales: su cantidad salió de la cuenta.
+      const pago = { cantidad: -3900, cuenta_id: 'bac', tarjeta_id: 'visa-usd' }
+      return (
+        <p data-testid="mov">
+          {[monedaDe(cargo), monedaDe(pago), monedaDe({ tarjeta_id: 'visa' }), txnsEnBase([cargo])[0].cantidad].join(',')}
+        </p>
+      )
+    }
+    render(
+      <ConSesion sesion={{ ...sesionFalsa({}), monedasCuentas: { bac: 'GTQ' }, monedasTarjetas: { visa: 'GTQ', 'visa-usd': 'USD' } }}>
+        <SondaMovimiento />
+      </ConSesion>,
+    )
+    expect(screen.getByTestId('mov')).toHaveTextContent(/^USD,GTQ,GTQ,-11625$/)
+  })
 })

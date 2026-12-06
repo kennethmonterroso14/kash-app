@@ -31,7 +31,7 @@ export default function TarjetaPresupuesto({
     .filter(t => esGastoComputable(t.tipo) && t.categoria === p.categoria)
     .sort((a, b) => b.fecha.localeCompare(a.fecha))
   // En quetzales, como el límite: un gasto en una cuenta en dólares, convertido.
-  const gastado = propias.reduce((s, t) => s + Math.abs(enBase(t.cantidad, monedaDe(t.cuenta_id))), 0)
+  const gastado = propias.reduce((s, t) => s + Math.abs(enBase(t.cantidad, monedaDe(t))), 0)
 
   const { pct, estado, restante } = calcEstadoPresupuesto(gastado, p.monto_limite)
   const colorBarra = estado === 'excedido' ? colores.danger
@@ -113,7 +113,7 @@ export default function TarjetaPresupuesto({
                   <p className="text-textDim text-xs tracking-micro">{t.fecha}</p>
                 </div>
                 <span className="text-danger text-xs tabular-nums font-semibold flex-shrink-0">
-                  −{fmt(Math.abs(t.cantidad), monedaDe(t.cuenta_id))}
+                  −{fmt(Math.abs(t.cantidad), monedaDe(t))}
                 </span>
               </div>
             ))

@@ -61,9 +61,14 @@ export interface Sesion {
   totalPatrimonio: number
   /**
    * Moneda de CADA cuenta, también las archivadas: sus movimientos siguen en el
-   * historial. Un movimiento sin cuenta (de tarjeta) es en quetzales.
+   * historial. Un movimiento sin cuenta es de tarjeta: ver `monedasTarjetas`.
    */
   monedasCuentas: Record<string, MonedaCuenta>
+  /**
+   * Moneda de CADA fila de tarjetas_credito, también archivadas: 'USD' en el
+   * lado en dólares de una bimoneda. Un cargo sin cuenta está en la de su tarjeta.
+   */
+  monedasTarjetas: Record<string, MonedaCuenta>
   /** false si la base no tiene `cuentas.moneda` todavía: no se ofrece elegir. */
   monedaCuentasDisponible: boolean
   /** Los tipos de cambio del perfil como mapa (`tiposCambioDe`): con esto se suma entre monedas. */
@@ -78,9 +83,13 @@ export interface Sesion {
   categoriasIngreso: string[]
   coloresCategorias: Record<string, string>
   categoriasPropias: CategoriaUsuario[]
+  /** Las tarjetas activas; el lado en dólares de una bimoneda va en `dolares`. */
   tarjetas: TarjetaCredito[]
   resumenTCs: { tc: TarjetaCredito; resumen: ResumenTC }[]
+  /** En la moneda del perfil: el lado en dólares, convertido. */
   totalDeuda: number
+  /** false si la base no tiene la migración de las bimoneda: no se ofrecen. */
+  tarjetasBimoneda: boolean
   /** Cargando por slice. Un slice lento no bloquea a los otros. */
   cargando: { perfil: boolean; cuentas: boolean; categorias: boolean; tarjetas: boolean }
   /** Error por slice: que falle tarjetas no debe ocultar las cuentas. */

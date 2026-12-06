@@ -39,7 +39,7 @@ export default function FilaPago({
           </p>
         </div>
         <div className="flex items-center gap-1 flex-shrink-0">
-          <span className="text-danger tabular-nums text-sm font-semibold">-{fmt(p.monto, monedaDe(p.cuenta_id))}</span>
+          <span className="text-danger tabular-nums text-sm font-semibold">-{fmt(p.monto, monedaDe(p))}</span>
           <button
             onClick={onEditar}
             aria-label={`Editar ${p.nombre}`}

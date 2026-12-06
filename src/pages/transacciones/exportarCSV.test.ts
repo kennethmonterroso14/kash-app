@@ -84,13 +84,16 @@ describe('construirCSV', () => {
     expect(csv.split('\n')[0].split(',')).toHaveLength(7)
   })
 
-  it('cada movimiento lleva la moneda de su cuenta, y la cantidad queda en ella', () => {
+  it('cada movimiento lleva su moneda, y la cantidad queda en ella', () => {
     const csv = construirCSV([
       txn({ id: 'a', cuenta_id: 'usd', cantidad: -1000 }),
       txn({ id: 'b', cuenta_id: 'c1', cantidad: -1000 }),
-    ], { ...nombres, moneda: id => (id === 'usd' ? 'USD' : 'GTQ') })
-    const [, a, b] = csv.split('\n')
+      // Un cargo al lado en dólares de una bimoneda: sin cuenta, en dólares.
+      txn({ id: 'c', cuenta_id: null, tarjeta_id: 'visa-usd', tipo: 'gasto_tc', cantidad: -1500 }),
+    ], { ...nombres, moneda: t => (t.cuenta_id === 'usd' || t.tarjeta_id === 'visa-usd' ? 'USD' : 'GTQ') })
+    const [, a, b, c] = csv.split('\n')
     expect(a).toContain(',-10.00,"USD",')
     expect(b).toContain(',-10.00,"GTQ",')
+    expect(c).toContain(',-15.00,"USD",')
   })
 })

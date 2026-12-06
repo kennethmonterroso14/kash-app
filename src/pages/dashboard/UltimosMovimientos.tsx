@@ -42,7 +42,7 @@ export default function UltimosMovimientos({ txns, coloresCategorias, n = 5 }: P
               <p className="text-textDim text-[13px] truncate">{t.categoria} · {fechaCorta(t.fecha)}</p>
             </div>
             <span className={`tabular-nums text-[16px] font-semibold shrink-0 ${t.cantidad > 0 ? 'text-success' : 'text-text'}`}>
-              {t.cantidad > 0 ? '+' : ''}{fmt(t.cantidad, monedaDe(t.cuenta_id))}
+              {t.cantidad > 0 ? '+' : ''}{fmt(t.cantidad, monedaDe(t))}
             </span>
           </li>
         ))}

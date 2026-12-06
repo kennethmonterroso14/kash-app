@@ -28,6 +28,7 @@ export function sesionFalsa(perfil: Partial<Perfil> = {}, errorPerfil: string | 
     cuentas: [],
     totalPatrimonio: 0,
     monedasCuentas: {},
+    monedasTarjetas: {},
     monedaCuentasDisponible: true,
     // Del perfil, como en el provider.
     tiposCambio: tiposCambioDe(completo),
@@ -40,6 +41,7 @@ export function sesionFalsa(perfil: Partial<Perfil> = {}, errorPerfil: string | 
     tarjetas: [],
     resumenTCs: [],
     totalDeuda: 0,
+    tarjetasBimoneda: true,
     cargando: { perfil: false, cuentas: false, categorias: false, tarjetas: false },
     error: { perfil: errorPerfil, cuentas: null, categorias: null, tarjetas: null },
     refrescar: { perfil: nada, cuentas: nada, categorias: nada, tarjetas: nada, todo: nada },

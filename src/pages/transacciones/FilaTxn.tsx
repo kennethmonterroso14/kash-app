@@ -32,7 +32,7 @@ export default function FilaTxn({ txn, color, editable, onEditar, onBorrar }: Pr
         <p className="text-textDim text-[13px] truncate">{txn.categoria}</p>
       </div>
       <span className={`tabular-nums text-[16px] font-semibold flex-shrink-0 ${txn.cantidad > 0 ? 'text-success' : 'text-text'}`}>
-        {txn.cantidad > 0 ? '+' : ''}{fmt(txn.cantidad, monedaDe(txn.cuenta_id))}
+        {txn.cantidad > 0 ? '+' : ''}{fmt(txn.cantidad, monedaDe(txn))}
       </span>
       <div className="flex items-center -mr-2 flex-shrink-0">
         {editable && (

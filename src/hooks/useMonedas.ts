@@ -1,32 +1,36 @@
 import { useCallback, useMemo } from 'react'
 import { useSesion } from '../context/sesion'
 import {
-  aMonedaBase, monedaISO, simboloMoneda, txnsEnMonedaBase, UNIDAD_MONEDA, type MonedaCuenta,
+  aMonedaBase, monedaDeMovimiento, monedaISO, simboloMoneda, txnsEnMonedaBase, UNIDAD_MONEDA, type MonedaCuenta,
 } from '../lib/finanzas'
 
+/** Lo que hace falta de un movimiento para saber su moneda. */
+type Movimiento = { cuenta_id?: string | null; tarjeta_id?: string | null }
+
 /**
- * Las monedas de las cuentas, curriadas con la sesión: de qué moneda es un
- * movimiento (por su cuenta) y cuánto vale en la moneda del perfil. Lo que
- * SUMA usa `enBase` / `txnsEnBase`; lo que MUESTRA un monto usa `monedaDe`.
+ * Las monedas de las cuentas y tarjetas, curriadas con la sesión: de qué
+ * moneda es un movimiento y cuánto vale en la moneda del perfil. Lo que SUMA
+ * usa `enBase` / `txnsEnBase`; lo que MUESTRA un monto usa `monedaDe`.
  *
- * Un movimiento sin cuenta es de tarjeta, y las tarjetas son en quetzales.
+ * Un movimiento sin cuenta es de tarjeta y está en la moneda de la tarjeta (el
+ * lado en dólares de una bimoneda, en dólares): `monedaDeMovimiento`.
  */
 const NOMBRES: Record<string, string> = { GTQ: 'quetzales', USD: 'dólares', EUR: 'euros' }
 
 export function useMonedas() {
-  const { monedasCuentas, perfil, tiposCambio, monedasDisponibles } = useSesion()
+  const { monedasCuentas, monedasTarjetas, perfil, tiposCambio, monedasDisponibles } = useSesion()
 
   const monedaDe = useCallback(
-    (cuentaId: string | null | undefined): MonedaCuenta => (cuentaId && monedasCuentas[cuentaId]) || 'GTQ',
-    [monedasCuentas],
+    (t: Movimiento): MonedaCuenta => monedaDeMovimiento(t, monedasCuentas, monedasTarjetas),
+    [monedasCuentas, monedasTarjetas],
   )
 
   return useMemo(() => ({
     monedaDe,
     tiposCambio,
     enBase: (centavos: number, moneda: string | null | undefined) => aMonedaBase(centavos, moneda, tiposCambio),
-    txnsEnBase: <T extends { cantidad: number; cuenta_id?: string | null }>(txns: T[]) =>
-      txnsEnMonedaBase(txns, t => monedaDe(t.cuenta_id), tiposCambio),
+    txnsEnBase: <T extends { cantidad: number } & Movimiento>(txns: T[]) =>
+      txnsEnMonedaBase(txns, monedaDe, tiposCambio),
     /** El símbolo para la etiqueta de un campo de monto en esa moneda ("Q", "US$"…). */
     simbolo: (moneda: MonedaCuenta) => simboloMoneda({ moneda: monedaISO(moneda, perfil.moneda), locale: perfil.locale }),
     /** El código ISO, para exportar: 'GTQ' es la moneda del perfil. */
