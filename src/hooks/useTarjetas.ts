@@ -1,7 +1,7 @@
 // src/hooks/useTarjetas.ts
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
-import { calcResumenTC, calcFechasCiclo, type TarjetaCredito } from '../lib/finanzas'
+import { calcFechasCiclo, type TarjetaCredito } from '../lib/finanzas'
 import { ahoraEn } from '../lib/constants'
 
 export type { TarjetaCredito }
@@ -315,19 +315,8 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
     await cargar()
   }
 
-  const resumenTCs = tarjetas.map(tc => ({
-    tc,
-    resumen: calcResumenTC(tc),
-  }))
-
-  const totalDeuda = tarjetas.reduce(
-    (s, tc) => s + tc.deuda_actual + tc.deuda_ciclo_anterior, 0
-  )
-
   return {
     tarjetas,
-    resumenTCs,
-    totalDeuda,
     loading,
     error,
     agregarTC,

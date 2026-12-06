@@ -335,7 +335,7 @@ const resumenMes: Herramienta = {
     // Como el Resumen de la app: una cuenta en otra moneda suma convertida.
     const enOtra = txns.map(t => cuentas.monedaDe(t.cuenta_id)).filter(m => m !== 'GTQ')
     const usadas = MONEDAS_EXTRANJERAS.filter(m => enOtra.includes(m))
-    const e = calcEstadisticasMes(txnsEnMonedaBase(txns, cuentas.monedaDe, perfil.tipos))
+    const e = calcEstadisticasMes(txnsEnMonedaBase(txns, t => cuentas.monedaDe(t.cuenta_id), perfil.tipos))
     const fmt = formateadorEn(perfil)
     const porCategoria = Object.entries(e.porCategoria)
       .sort((a, b) => b[1] - a[1])

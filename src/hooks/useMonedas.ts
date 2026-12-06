@@ -26,7 +26,7 @@ export function useMonedas() {
     tiposCambio,
     enBase: (centavos: number, moneda: string | null | undefined) => aMonedaBase(centavos, moneda, tiposCambio),
     txnsEnBase: <T extends { cantidad: number; cuenta_id?: string | null }>(txns: T[]) =>
-      txnsEnMonedaBase(txns, monedaDe, tiposCambio),
+      txnsEnMonedaBase(txns, t => monedaDe(t.cuenta_id), tiposCambio),
     /** El símbolo para la etiqueta de un campo de monto en esa moneda ("Q", "US$"…). */
     simbolo: (moneda: MonedaCuenta) => simboloMoneda({ moneda: monedaISO(moneda, perfil.moneda), locale: perfil.locale }),
     /** El código ISO, para exportar: 'GTQ' es la moneda del perfil. */

@@ -4,7 +4,7 @@ import { useCuentas } from '../hooks/useCuentas'
 import { useCategorias } from '../hooks/useCategorias'
 import { useTarjetas } from '../hooks/useTarjetas'
 import { zonaValida } from '../lib/constants'
-import { calcTotalCuentas, MONEDAS_EXTRANJERAS, tiposCambioDe } from '../lib/finanzas'
+import { calcDeudaTotalTC, calcResumenTC, calcTotalCuentas, MONEDAS_EXTRANJERAS, tiposCambioDe } from '../lib/finanzas'
 import { aplicarAcento, esAcentoValido } from '../lib/acento'
 import { SesionCtx, PERFIL_DEFAULT, type Perfil, type Sesion } from './sesion'
 
@@ -148,6 +148,12 @@ export function SesionProvider(
     () => (cuentas.monedaDisponible ? MONEDAS_EXTRANJERAS.filter(m => m !== 'EUR' || euroEnBase) : []),
     [cuentas.monedaDisponible, euroEnBase],
   )
+  // Acá y no en useTarjetas: el lado en dólares de una bimoneda comparte el
+  // límite, y convertirlo necesita el tipo de cambio del perfil.
+  const resumenTCs = useMemo(
+    () => tarjetas.tarjetas.map(tc => ({ tc, resumen: calcResumenTC(tc, tiposCambio) })),
+    [tarjetas.tarjetas, tiposCambio],
+  )
 
   const valor = useMemo<Sesion>(() => ({
     userId,
@@ -164,8 +170,8 @@ export function SesionProvider(
     coloresCategorias: categorias.coloresCategorias,
     categoriasPropias: categorias.custom,
     tarjetas: tarjetas.tarjetas,
-    resumenTCs: tarjetas.resumenTCs,
-    totalDeuda: tarjetas.totalDeuda,
+    resumenTCs,
+    totalDeuda: calcDeudaTotalTC(tarjetas.tarjetas, tiposCambio),
     cargando: {
       perfil: perfilCargando,
       cuentas: cuentas.loading,
@@ -201,7 +207,7 @@ export function SesionProvider(
     cerrarCiclo: tarjetas.cerrarCiclo,
     registrarCargo: registrarCargoTC,
     registrarPago: registrarPagoTC,
-  }), [userId, email, perfil, perfilCargando, perfilError, refrescarPerfil, cuentas, tiposCambio, monedasDisponibles, categorias, tarjetas, generacionTxns, invalidarTxns, registrarCargoTC, registrarPagoTC])
+  }), [userId, email, perfil, perfilCargando, perfilError, refrescarPerfil, cuentas, tiposCambio, monedasDisponibles, categorias, tarjetas, resumenTCs, generacionTxns, invalidarTxns, registrarCargoTC, registrarPagoTC])
 
   return <SesionCtx.Provider value={valor}>{children}</SesionCtx.Provider>
 }

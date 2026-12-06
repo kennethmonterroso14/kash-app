@@ -21,6 +21,13 @@ import {
   calcTotalCuentas,
   txnsEnMonedaBase,
   calcEstadisticasMes,
+  agruparLadosTC,
+  calcDeudaTotalTC,
+  calcDisponibleReal,
+  calcPatrimonioNeto,
+  deudaPorMoneda,
+  monedaDeMovimiento,
+  MONEDA_GT,
   type ResumenTC,
   type Inversion,
   type InversionHistorial,
@@ -477,7 +484,7 @@ describe('calcResumenTC', () => {
 
   it('no salta febrero para una tarjeta con cierre día 30', () => {
     vi.setSystemTime(new Date(2026, 0, 31, 12, 0, 0))   // 31 ene 2026
-    const r = calcResumenTC(TC)
+    const r = calcResumenTC(TC, {})
     expect(r.proximo_cierre.getMonth()).toBe(1)          // febrero
     expect(r.proximo_cierre.getDate()).toBe(28)
     expect(r.dias_para_cierre).toBe(28)
@@ -485,7 +492,7 @@ describe('calcResumenTC', () => {
 
   it('cierre día 31 en septiembre cae el 30, no el 1 de octubre', () => {
     vi.setSystemTime(new Date(2026, 8, 28, 12, 0, 0))   // 28 sep 2026
-    const r = calcResumenTC({ ...TC, dia_cierre: 31 })
+    const r = calcResumenTC({ ...TC, dia_cierre: 31 }, {})
     expect(r.proximo_cierre.getMonth()).toBe(8)          // septiembre
     expect(r.proximo_cierre.getDate()).toBe(30)
     expect(r.dias_para_cierre).toBe(2)
@@ -493,7 +500,7 @@ describe('calcResumenTC', () => {
 
   it('cierre día 31 el mismo día del cierre rueda al mes siguiente clampado', () => {
     vi.setSystemTime(new Date(2026, 0, 31, 12, 0, 0))   // 31 ene 2026
-    const r = calcResumenTC({ ...TC, dia_cierre: 31 })
+    const r = calcResumenTC({ ...TC, dia_cierre: 31 }, {})
     expect(r.proximo_cierre.getMonth()).toBe(1)          // febrero, no marzo
     expect(r.proximo_cierre.getDate()).toBe(28)
     expect(r.dias_para_cierre).toBe(28)
@@ -501,7 +508,7 @@ describe('calcResumenTC', () => {
 
   it('cruza el año para una tarjeta con cierre día 31 el 31 de diciembre', () => {
     vi.setSystemTime(new Date(2026, 11, 31, 12, 0, 0))
-    const r = calcResumenTC({ ...TC, dia_cierre: 31 })
+    const r = calcResumenTC({ ...TC, dia_cierre: 31 }, {})
     expect(r.proximo_cierre.getFullYear()).toBe(2027)
     expect(r.proximo_cierre.getMonth()).toBe(0)
     expect(r.proximo_cierre.getDate()).toBe(31)
@@ -767,7 +774,7 @@ describe('cuentas en otra moneda', () => {
       { id: 'b', cantidad: -10_000, cuenta_id: 'gtq', tipo: 'gasto' as const },
       { id: 'c', cantidad: -10_000, cuenta_id: null, tipo: 'gasto_tc' as const },
     ]
-    const monedaDe = (id: string | null | undefined) => (id === 'usd' ? 'USD' : id === 'eur' ? 'EUR' : 'GTQ')
+    const monedaDe = ({ cuenta_id: id }: { cuenta_id: string | null }) => (id === 'usd' ? 'USD' : id === 'eur' ? 'EUR' : 'GTQ')
     const base = txnsEnMonedaBase(txns, monedaDe, TC)
     expect(base.map(t => t.cantidad)).toEqual([-77_500, -89_000, -10_000, -10_000])
     expect(base[2]).toBe(txns[2])
@@ -775,7 +782,7 @@ describe('cuentas en otra moneda', () => {
   })
 
   it('las estadísticas del mes suman en quetzales con los USD convertidos', () => {
-    const monedaDe = (id: string | null | undefined) => (id === 'usd' ? 'USD' : 'GTQ')
+    const monedaDe = ({ cuenta_id: id }: { cuenta_id: string | null }) => (id === 'usd' ? 'USD' : 'GTQ')
     const txns = [
       { id: '1', fecha: '2026-10-01', cantidad: 500_000, descripcion: 'Salario', categoria: 'Ingreso', tipo: 'ingreso' as const, cuenta_id: 'gtq' },
       { id: '2', fecha: '2026-10-02', cantidad: -10_000, descripcion: 'Amazon', categoria: 'Otros', tipo: 'gasto' as const, cuenta_id: 'usd' },
@@ -793,5 +800,98 @@ describe('cuentas en otra moneda', () => {
     const g = agruparPorDia(txns, t => aMonedaBase(t.cantidad, t.moneda, TC))
     expect(g[0].neto).toBe(100_000 - 77_500)
     expect(g[0].txns[0].cantidad).toBe(-10_000)
+  })
+})
+
+describe('tarjetas bimoneda', () => {
+  // Perfil en quetzales, Q7.75 por US$1. Una Visa con límite de Q20,000 y su
+  // lado en dólares: US$100 del ciclo abierto y US$15 por pagar.
+  const TIPOS = tiposCambioDe({ moneda: 'GTQ', tipo_cambio_usd: 775, tipo_cambio_eur: 890 })
+  const visa: TarjetaCredito = {
+    id: 'visa', nombre: 'Visa', limite_credito: 2_000_000,
+    deuda_actual: 100_000, deuda_ciclo_anterior: 50_000,
+    dia_cierre: 20, dia_pago: 5, color: '', activa: true, moneda: 'GTQ', tarjeta_principal_id: null,
+  }
+  const lado: TarjetaCredito = {
+    ...visa, id: 'visa-usd', moneda: 'USD', tarjeta_principal_id: 'visa',
+    deuda_actual: 10_000, deuda_ciclo_anterior: 1_500,
+  }
+  const bimoneda = { ...visa, dolares: lado }
+
+  it('agruparLadosTC cuelga el lado de su tarjeta y lo saca de la lista', () => {
+    const lista = agruparLadosTC([lado, visa, { ...visa, id: 'mc' }])
+    expect(lista.map(t => t.id)).toEqual(['visa', 'mc'])
+    expect(lista[0].dolares?.id).toBe('visa-usd')
+    expect(lista[1].dolares).toBeNull()
+    // Un lado cuya tarjeta no vino (archivada) no aparece suelto.
+    expect(agruparLadosTC([lado])).toEqual([])
+  })
+
+  it('el disponible y el uso comparten el límite: el ciclo en dólares lo consume convertido', () => {
+    const r = calcResumenTC(bimoneda, TIPOS)
+    expect(r.disponible).toBe(2_000_000 - 100_000 - 77_500)
+    expect(r.deuda_total).toBe(100_000 + 77_500 + 50_000 + 11_625)
+    expect(r.pct_uso).toBe(9)                       // Q1,775 de Q20,000
+  })
+
+  it('sin lado no necesita tipo de cambio; con lado y sin el del dólar lanza', () => {
+    expect(calcResumenTC(visa, {}).disponible).toBe(1_900_000)
+    expect(() => calcResumenTC(bimoneda, {})).toThrow(/USD/)
+  })
+
+  it('la deuda total, el disponible real y el patrimonio neto convierten el lado', () => {
+    const tarjetas = [bimoneda, { ...visa, id: 'mc', deuda_actual: 0, deuda_ciclo_anterior: 20_000 }]
+    const total = 100_000 + 77_500 + 50_000 + 11_625 + 20_000
+    expect(calcDeudaTotalTC(tarjetas, TIPOS)).toBe(total)
+    const d = calcDisponibleReal(1_000_000, tarjetas, MONEDA_GT, TIPOS)
+    expect(d.deuda_tc_vencida).toBe(50_000 + 11_625 + 20_000)
+    expect(d.deuda_tc_acumulando).toBe(100_000 + 77_500)
+    expect(d.disponible_real).toBe(1_000_000 - total)
+    expect(calcPatrimonioNeto(1_000_000, 0, tarjetas, TIPOS)).toMatchObject({ pasivos: total, neto: 1_000_000 - total })
+  })
+
+  it('deudaPorMoneda da lo de cada lado sin convertir, solo lo que no es cero', () => {
+    expect(deudaPorMoneda(bimoneda, 'anterior')).toEqual([
+      { centavos: 50_000, moneda: 'GTQ' }, { centavos: 1_500, moneda: 'USD' },
+    ])
+    expect(deudaPorMoneda({ ...bimoneda, deuda_ciclo_anterior: 0 }, 'anterior')).toEqual([{ centavos: 1_500, moneda: 'USD' }])
+    expect(deudaPorMoneda({ ...visa, moneda: undefined }, 'actual')).toEqual([{ centavos: 100_000, moneda: 'GTQ' }])
+  })
+
+  it('una sola alerta de pago vencido con los dos lados, también si solo debe dólares', () => {
+    const hoy = new Date(2026, 4, 10)               // 10 de mayo; pago el 5
+    const alertas = calcAlertasTC([bimoneda], hoy)
+    expect(alertas).toHaveLength(1)
+    expect(alertas[0]).toMatchObject({ tipo: 'pago_vencido', monto: 50_000, montoDolares: 1_500 })
+    const soloDolares = calcAlertasTC([{ ...bimoneda, deuda_ciclo_anterior: 0 }], hoy)
+    expect(soloDolares).toHaveLength(1)
+    expect(soloDolares[0]).toMatchObject({ monto: 0, montoDolares: 1_500 })
+    // Sin nada vencido en dólares, la alerta no trae el campo.
+    expect(calcAlertasTC([visa], hoy)[0]).not.toHaveProperty('montoDolares')
+  })
+
+  it('el próximo pago cuenta lo vencido en dólares', () => {
+    const tc = { ...bimoneda, deuda_ciclo_anterior: 0 }
+    expect(calcProximoPagoTC([{ tc, resumen: calcResumenTC(tc, TIPOS) }])?.tc.id).toBe('visa')
+  })
+
+  it('monedaDeMovimiento: la de la cuenta; sin cuenta, la de la tarjeta', () => {
+    const cuentas = { usd: 'USD', gtq: 'GTQ' } as const
+    const tarjetas = { 'visa-usd': 'USD', visa: 'GTQ' } as const
+    expect(monedaDeMovimiento({ cuenta_id: 'usd' }, cuentas, tarjetas)).toBe('USD')
+    expect(monedaDeMovimiento({ cuenta_id: null, tarjeta_id: 'visa-usd' }, cuentas, tarjetas)).toBe('USD')
+    expect(monedaDeMovimiento({ cuenta_id: null, tarjeta_id: 'visa' }, cuentas, tarjetas)).toBe('GTQ')
+    // Un pago del lado en dólares desde quetzales: `cantidad` es lo que salió de la cuenta.
+    expect(monedaDeMovimiento({ cuenta_id: 'gtq', tarjeta_id: 'visa-usd' }, cuentas, tarjetas)).toBe('GTQ')
+    expect(monedaDeMovimiento({ cuenta_id: null, tarjeta_id: 'otra' }, cuentas, tarjetas)).toBe('GTQ')
+  })
+
+  it('un cargo en dólares suma convertido al gasto del mes', () => {
+    const txns = [{
+      id: '1', fecha: '2026-12-04', cantidad: -1_500, descripcion: 'Compra', categoria: 'Otros',
+      tipo: 'gasto_tc' as const, cuenta_id: null, tarjeta_id: 'visa-usd',
+    }]
+    const e = calcEstadisticasMes(txnsEnMonedaBase(txns, t => monedaDeMovimiento(t, {}, { 'visa-usd': 'USD' }), TIPOS))
+    expect(e.gastos).toBe(11_625)
   })
 })
