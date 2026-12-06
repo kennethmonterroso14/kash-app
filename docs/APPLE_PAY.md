@@ -34,6 +34,11 @@ global del Layout (`PagosPorCategorizar`) abre una hoja para confirmarla o cambi
   notificación avisa. Sin la migración `20261014000000_cuentas_moneda.sql`, `api/atajo.ts` cae a la
   versión de 4 parámetros (sin conversión). Tests en `supabase/tests/cuentas_moneda.sql` y
   `cuentas_euros.sql`.
+- **Tarjetas bimoneda.** Lo pagado en dólares o en euros con una tarjeta que lleva saldo en
+  dólares va a ese saldo (su lado en dólares; en euros, convertido a dólares), como lo cobra el
+  banco. En la moneda del perfil o sin símbolo, a la tarjeta; y una moneda sin tipo de cambio
+  (lempiras) también, tal cual: en el lado quedaría como dólares. La tarjeta de Wallet se asigna
+  una sola vez, a la tarjeta. Tests en `supabase/tests/tarjetas_bimoneda.sql`.
 - `atajo_claves` guarda solo el SHA-256 de la clave (una por persona); la clave se genera en el
   navegador (`lib/claveAtajo.ts`) y se muestra una vez. `atajo_tarjetas` mapea el nombre de Wallet
   a su destino; una tarjeta desconocida se agrega sola "sin asignar" y ese pago no se registra.

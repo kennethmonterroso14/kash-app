@@ -65,7 +65,9 @@ no está activado; si falla el registro, falta el paso 3.
 **Monedas.** Cada monto de una cuenta va y viene en la moneda de ESA cuenta (`moneda` en cada
 cuenta y movimiento: la del perfil, `USD` o `EUR`); los totales y el resumen convierten las cuentas
 en otra moneda con los tipos del perfil (`tipo_cambio_usd`, `tipo_cambio_eur`), igual que la app, y
-`obtener_contexto` los da en `tipos_cambio`. Sin la migración `20261014000000_cuentas_moneda.sql`
+`obtener_contexto` los da en `tipos_cambio`. Un movimiento de tarjeta sin cuenta está en la moneda
+de su tarjeta: un cargo al saldo en dólares de una tarjeta bimoneda va en dólares (`listar_movimientos`
+nombra esa tarjeta "… (saldo en dólares)") y el resumen lo suma convertido. Sin la migración `20261014000000_cuentas_moneda.sql`
 todo sigue en la moneda del perfil y pedir otra moneda responde que no está disponible; sin
 `20261204000000_cuentas_euros.sql`, lo mismo con los euros.
 

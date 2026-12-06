@@ -190,11 +190,12 @@ export function useTarjetas(userId: string, zonaHoraria: string) {
     }
   }
 
-  // Si la tarjeta (o su lado en dólares) tiene movimientos se archiva, y el
-  // trigger archiva el lado; si no, se borra, y el lado se va con ella.
+  // Si la tarjeta o su lado en dólares tienen movimientos se archiva, y el
+  // trigger archiva el lado; si no, se borra, y el lado se va con ella. Cuenta
+  // también un lado ya apagado: con movimientos, borrar la tarjeta chocaría
+  // con ellos.
   const archivarTC = async (id: string) => {
-    const tc = tarjetas.find(t => t.id === id)
-    const ids = [id, ...(tc?.dolares ? [tc.dolares.id] : [])]
+    const ids = [id, ...filas.filter(f => f.tarjeta_principal_id === id).map(f => f.id)]
     const { count } = await supabase
       .from('transacciones')
       .select('id', { count: 'exact', head: true })

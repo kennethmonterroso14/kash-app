@@ -67,11 +67,32 @@ la tarjeta, como hasta ahora. El historial de ciclos relee sin `cantidad_tarjeta
 
 ## Plan
 
-- [ ] `finanzas.ts`: lados, `monedaDeMovimiento`, resumen, deudas, alertas y próximo pago con el
+- [x] `finanzas.ts`: lados, `monedaDeMovimiento`, resumen, deudas, alertas y próximo pago con el
       lado; tests.
-- [ ] Migración `20261206000000_tarjetas_bimoneda.sql` + schema + `supabase/tests/tarjetas_bimoneda.sql`.
-- [ ] Sesión: `useTarjetas` (lados; cargo, pago, alta, edición y baja con moneda), resumen y deuda
+- [x] Migración `20261206000000_tarjetas_bimoneda.sql` + schema + `supabase/tests/tarjetas_bimoneda.sql`.
+- [x] Sesión: `useTarjetas` (lados; cargo, pago, alta, edición y baja con moneda), resumen y deuda
       en el provider con los tipos de cambio, `monedasTarjetas`, `monedaDe(movimiento)`; tests.
-- [ ] Pantallas.
-- [ ] Conector MCP y tests.
-- [ ] CLAUDE.md, APPLE_PAY.md, MCP.md.
+- [x] Pantallas.
+- [x] Conector MCP y tests.
+- [x] CLAUDE.md, APPLE_PAY.md, MCP.md.
+
+## Decisiones tomadas al implementar
+
+- **El lado se copia en un trigger `BEFORE` de su propia fila**, en cada alta o edición, y no solo
+  cuando se edita la tarjeta: ningún cliente puede dejarlo con otras fechas, y el cierre y Apple Pay
+  abren sus ciclos con ellas. Editar la tarjeta toca al lado solo si cambió algo compartido: los
+  movimientos actualizan la deuda de la tarjeta todo el tiempo y eso no reescribe al lado (el test
+  lo verifica con el `ctid`).
+- **`cerrar_ciclo_tc` cierra los lados antes de su "nada que cerrar"**: en un mes con compras solo
+  en dólares el lado en quetzales no tiene nada y el de dólares igual tiene que cerrar. Bloquea la
+  tarjeta primero, el mismo orden que una edición que se propaga.
+- **Apple Pay solo manda al lado las monedas con tipo de cambio** (dólares y euros): unas lempiras
+  en el lado quedarían registradas como dólares.
+- **Una alerta por tarjeta**, con lo vencido de los dos saldos: es un solo día de pago.
+- **El resumen y la deuda de las tarjetas los calcula el provider**, que tiene los tipos de cambio;
+  `useTarjetas` no puede leerlos (lo monta el provider).
+- **La hoja de pago propone la primera cuenta en la moneda del saldo**, y "Se debita" funciona como
+  "Llega" en una transferencia: sugerido con el tipo de la app, editable.
+- **`Segmentado`** salió de la hoja de cuenta: con cargo, pago e historial eran cuatro copias.
+- El test de SQL pone `created_at` en `clock_timestamp()` dentro de su transacción: con `now()`
+  todos los movimientos comparten instante y la derivación los ordenaría por id.
