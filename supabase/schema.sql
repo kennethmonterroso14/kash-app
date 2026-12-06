@@ -194,12 +194,37 @@ create table if not exists tarjetas_credito (
   color                 text not null default '#7c6af7',
   activa                boolean not null default true,
   created_at            timestamptz not null default now(),
+  -- Tarjetas bimoneda: el saldo en dólares es OTRA fila, el "lado en dólares"
+  -- (`moneda = 'USD'`), que apunta acá a su tarjeta. Ver más abajo.
+  tarjeta_principal_id  uuid references tarjetas_credito(id) on delete cascade,
 
   constraint tc_limite_positivo   check (limite_credito > 0),
   constraint tc_deuda_no_negativa check (deuda_actual >= 0),
   constraint tc_dia_cierre_valido check (dia_cierre between 1 and 31),
   constraint tc_dia_pago_valido   check (dia_pago between 1 and 31)
 );
+
+-- ── Tarjetas bimoneda (migración 20261206000000) ──
+-- El banco lleva dos saldos: lo comprado en quetzales y lo comprado en dólares.
+-- El de dólares es una fila más de esta tabla —el LADO EN DÓLARES— con sus dos
+-- buckets de deuda en dólares, así que trg_deuda_tc, los ciclos,
+-- deuda_tc_derivada y verificar_reparto_tc valen sin cambios para cada lado.
+-- Comparte con su tarjeta el límite (su `limite_credito` es la copia del de
+-- ella, en la moneda de ella, y no se usa) y las fechas: lo copian los
+-- triggers de la sección 6b. `moneda` es 'GTQ' (la del perfil) en una tarjeta
+-- y otra en su lado.
+alter table tarjetas_credito
+  add column if not exists tarjeta_principal_id uuid references tarjetas_credito(id) on delete cascade;
+do $$ begin
+  alter table tarjetas_credito add constraint tc_moneda_valida check (moneda in ('GTQ', 'USD'));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table tarjetas_credito add constraint tc_lado_en_otra_moneda
+    check ((moneda = 'GTQ') = (tarjeta_principal_id is null));
+exception when duplicate_object then null; end $$;
+-- Un lado por moneda (y el índice de la FK: un DELETE de la tarjeta lo usa).
+create unique index if not exists tarjetas_credito_un_lado
+  on tarjetas_credito(tarjeta_principal_id, moneda) where tarjeta_principal_id is not null;
 
 -- ─── CICLOS DE TARJETA (Fase 6) ───────────────────────────────────────
 -- Invariante: exactamente un ciclo 'abierto' por tarjeta activa.
@@ -273,6 +298,12 @@ create table if not exists transacciones (
   aplicado_ciclo_anterior bigint,
   aplicado_actual         bigint,
 
+  -- Un pago_tc entre monedas (migración 20261206000000): `cantidad` es lo que
+  -- salió de la cuenta, en su moneda, y esto lo que bajó la deuda, en la de la
+  -- tarjeta — el banco convirtió. NULL en todo lo demás: entonces la deuda
+  -- baja `cantidad`. Lo exige trg_moneda_pago_tc.
+  cantidad_tarjeta        bigint,
+
   constraint cantidad_no_cero check (cantidad != 0),
   constraint ingreso_positivo check (not (tipo = 'ingreso' and cantidad < 0)),
   constraint gasto_negativo   check (not (tipo = 'gasto'   and cantidad > 0))
@@ -287,7 +318,12 @@ alter table transacciones
   add column if not exists tarjeta_id uuid references tarjetas_credito(id),
   add column if not exists ciclo_id   uuid references ciclos_tc(id),
   add column if not exists aplicado_ciclo_anterior bigint,
-  add column if not exists aplicado_actual         bigint;
+  add column if not exists aplicado_actual         bigint,
+  add column if not exists cantidad_tarjeta        bigint;
+do $$ begin
+  alter table transacciones add constraint cantidad_tarjeta_de_pago
+    check (cantidad_tarjeta is null or (tipo = 'pago_tc' and cantidad_tarjeta < 0));
+exception when duplicate_object then null; end $$;
 -- En una base ya desplegada las filas viejas quedan con aplicado_* en NULL.
 -- El backfill va acá mismo (y no solo en la migración) para que este archivo
 -- cumpla de verdad lo que promete arriba: que se pueda re-ejecutar sobre una
@@ -825,7 +861,9 @@ begin
   -- ── 2. Aplicar el efecto de NEW (INSERT y UPDATE) ───────────────────
   if TG_OP in ('INSERT', 'UPDATE') then
     if NEW.tarjeta_id is not null and NEW.tipo in ('gasto_tc', 'pago_tc') then
-      v_monto := abs(NEW.cantidad);
+      -- En la moneda de la tarjeta: un pago desde una cuenta en otra moneda
+      -- trae lo que bajó la deuda en `cantidad_tarjeta` (sección 6c).
+      v_monto := abs(coalesce(NEW.cantidad_tarjeta, NEW.cantidad));
 
       select deuda_ciclo_anterior, deuda_actual
         into v_ant, v_act
@@ -877,6 +915,146 @@ create trigger trg_deuda_tc
   for each row execute function actualizar_deuda_tc();
 
 -- ══════════════════════════════════════════════════════════════════════
+-- 6b. TRIGGERS: el lado en dólares de una tarjeta bimoneda
+--     (migración 20261206000000)
+--
+--    El lado es una fila de tarjetas_credito para que el trigger de deuda, los
+--    ciclos y la derivación valgan sin cambios; estos dos triggers hacen que
+--    se comporte como PARTE de su tarjeta:
+--      · al insertarlo o editarlo, copia de su tarjeta lo que comparten
+--        (nombre, banco, últimos 4, límite, días de cierre y pago, color) y
+--        se archiva si ella está archivada. Así ningún cliente puede dejarlo
+--        con otras fechas: el cierre y Apple Pay abren sus ciclos con ellas;
+--      · editar la tarjeta lo toca para que vuelva a copiar, y archivarla lo
+--        archiva. Reactivarla no revive un lado que la persona apagó.
+--    Un lado cuelga de una tarjeta DEL MISMO USUARIO que no es a su vez un
+--    lado. Ni `moneda` ni `tarjeta_principal_id` cambian después del alta:
+--    cambiar la moneda de una fila con deuda reetiquetaría la deuda.
+--    `security invoker`: RLS deja ver solo las tarjetas propias, y el filtro
+--    por user_id cubre el caso en que corre dentro de una función SECURITY
+--    DEFINER (trg_deuda_tc, cerrar_ciclo_tc).
+-- ══════════════════════════════════════════════════════════════════════
+
+create or replace function tarjeta_lado_copiar()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_tc record;
+begin
+  if TG_OP = 'UPDATE'
+     and (NEW.moneda, NEW.tarjeta_principal_id) is distinct from (OLD.moneda, OLD.tarjeta_principal_id) then
+    raise exception 'La moneda de una tarjeta y de qué tarjeta es un lado no cambian: cambiarlas reetiquetaría su deuda';
+  end if;
+  if NEW.tarjeta_principal_id is null then
+    return NEW;
+  end if;
+
+  select nombre, banco, ultimos_4, limite_credito, dia_cierre, dia_pago, color, activa,
+         tarjeta_principal_id
+    into v_tc
+    from tarjetas_credito
+   where id = NEW.tarjeta_principal_id
+     and user_id = NEW.user_id;
+  if not found or v_tc.tarjeta_principal_id is not null then
+    raise exception 'El lado en otra moneda tiene que ser de una tarjeta tuya, que no sea a su vez un lado';
+  end if;
+
+  NEW.nombre         := v_tc.nombre;
+  NEW.banco          := v_tc.banco;
+  NEW.ultimos_4      := v_tc.ultimos_4;
+  NEW.limite_credito := v_tc.limite_credito;
+  NEW.dia_cierre     := v_tc.dia_cierre;
+  NEW.dia_pago       := v_tc.dia_pago;
+  NEW.color          := v_tc.color;
+  NEW.activa         := NEW.activa and v_tc.activa;
+  return NEW;
+end;
+$$;
+
+drop trigger if exists trg_tarjeta_lado_copiar on tarjetas_credito;
+create trigger trg_tarjeta_lado_copiar
+  before insert or update on tarjetas_credito
+  for each row execute function tarjeta_lado_copiar();
+
+create or replace function tarjeta_lado_propagar()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+begin
+  -- Solo si cambió algo compartido: trg_deuda_tc y cerrar_ciclo_tc actualizan
+  -- la tarjeta en cada movimiento y eso no tiene que tocar al lado.
+  if NEW.tarjeta_principal_id is null
+     and (NEW.nombre, NEW.banco, NEW.ultimos_4, NEW.limite_credito, NEW.dia_cierre, NEW.dia_pago, NEW.color, NEW.activa)
+         is distinct from
+         (OLD.nombre, OLD.banco, OLD.ultimos_4, OLD.limite_credito, OLD.dia_cierre, OLD.dia_pago, OLD.color, OLD.activa) then
+    -- El UPDATE dispara trg_tarjeta_lado_copiar en cada lado, que copia lo
+    -- compartido; acá solo se decide `activa`.
+    update tarjetas_credito
+       set activa = activa and NEW.activa
+     where tarjeta_principal_id = NEW.id
+       and user_id = NEW.user_id;
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_tarjeta_lado_propagar on tarjetas_credito;
+create trigger trg_tarjeta_lado_propagar
+  after update on tarjetas_credito
+  for each row execute function tarjeta_lado_propagar();
+
+-- ══════════════════════════════════════════════════════════════════════
+-- 6c. TRIGGER: un pago de tarjeta entre monedas dice cuánto bajó la deuda
+--     (migración 20261206000000)
+--
+--    trg_deuda_tc baja la deuda con `coalesce(cantidad_tarjeta, cantidad)` y
+--    el saldo de la cuenta baja con `cantidad`. Si la cuenta y la tarjeta son
+--    de monedas distintas y falta `cantidad_tarjeta`, un pago de Q775 al lado
+--    en dólares bajaría US$775 de deuda. Y con las dos en la misma moneda,
+--    `cantidad_tarjeta` haría que la deuda baje otra cosa que lo que salió de
+--    la cuenta. Las dos se rechazan.
+-- ══════════════════════════════════════════════════════════════════════
+
+create or replace function validar_moneda_pago_tc()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_cuenta  text;
+  v_tarjeta text;
+begin
+  if NEW.tipo <> 'pago_tc' or NEW.cuenta_id is null or NEW.tarjeta_id is null then
+    return NEW;
+  end if;
+  if TG_OP = 'UPDATE'
+     and (NEW.cuenta_id, NEW.tarjeta_id, NEW.cantidad_tarjeta)
+         is not distinct from (OLD.cuenta_id, OLD.tarjeta_id, OLD.cantidad_tarjeta) then
+    return NEW;
+  end if;
+
+  select moneda into v_cuenta  from cuentas          where id = NEW.cuenta_id  and user_id = NEW.user_id;
+  select moneda into v_tarjeta from tarjetas_credito where id = NEW.tarjeta_id and user_id = NEW.user_id;
+  if v_cuenta is distinct from v_tarjeta and NEW.cantidad_tarjeta is null then
+    raise exception 'Un pago desde una cuenta en otra moneda necesita cantidad_tarjeta: lo que bajó la deuda, en la moneda de la tarjeta';
+  end if;
+  if v_cuenta = v_tarjeta and NEW.cantidad_tarjeta is not null then
+    raise exception 'cantidad_tarjeta es solo para un pago entre monedas: en la misma moneda la deuda baja lo que sale de la cuenta';
+  end if;
+  return NEW;
+end;
+$$;
+
+-- El orden frente a trg_deuda_tc no importa: si este lanza, se deshace todo.
+drop trigger if exists trg_moneda_pago_tc on transacciones;
+create trigger trg_moneda_pago_tc
+  before insert or update on transacciones
+  for each row execute function validar_moneda_pago_tc();
+
+-- ══════════════════════════════════════════════════════════════════════
 -- 7. HELPER: día del mes recortado al último día real de ese mes
 --    (una tarjeta con cierre 31 cierra el 28/29 en febrero y el 30 en los
 --    meses de 30 días, igual que _diaClamp en src/lib/finanzas.ts).
@@ -912,6 +1090,9 @@ $$;
 --      usuario cierra ANTES del día de cierre, el ciclo nuevo arranca en el
 --      futuro (el día siguiente al cierre teórico); es el precio de mantener
 --      la contigüidad y de que un cargo posterior tenga siempre dónde caer.
+--    • Una tarjeta bimoneda cierra también su lado en dólares (migración
+--      20261206000000): el banco corta los dos saldos el mismo día. Se cierra
+--      en la misma transacción, así que o se cierran los dos o ninguno.
 -- ══════════════════════════════════════════════════════════════════════
 
 create or replace function cerrar_ciclo_tc(p_tarjeta_id uuid)
@@ -923,6 +1104,7 @@ as $$
 declare
   v_uid           uuid := auth.uid();
   v_tc            record;
+  v_lado          record;
   v_ciclo_id      uuid;
   v_ciclos_cerr   uuid[];
   v_ultimo_cierre date;
@@ -948,6 +1130,19 @@ begin
   if not found then
     raise exception 'Tarjeta % no encontrada para el usuario actual', p_tarjeta_id;
   end if;
+
+  -- Los lados activos de una bimoneda, ANTES del "nada que cerrar" de abajo:
+  -- en un mes con compras solo en dólares el lado en quetzales no tiene nada,
+  -- y el de dólares igual tiene que cerrar. La tarjeta ya quedó bloqueada
+  -- arriba: el mismo orden (tarjeta → lado) que una edición que se propaga.
+  for v_lado in
+    select id from tarjetas_credito
+     where tarjeta_principal_id = p_tarjeta_id
+       and user_id = v_uid
+       and activa
+  loop
+    perform cerrar_ciclo_tc(v_lado.id);
+  end loop;
 
   select id into v_ciclo_id
     from ciclos_tc
@@ -1140,8 +1335,9 @@ begin
   end if;
 
   for v_ev in
-    -- Cargos y pagos, en orden de inserción.
-    select x.created_at as t, 0 as clase, x.tipo::text as tipo, abs(x.cantidad) as monto, x.id
+    -- Cargos y pagos, en orden de inserción, en la moneda de la tarjeta (el
+    -- mismo monto que aplicó el trigger).
+    select x.created_at as t, 0 as clase, x.tipo::text as tipo, abs(coalesce(x.cantidad_tarjeta, x.cantidad)) as monto, x.id
       from transacciones x
      where x.tarjeta_id = p_tarjeta_id
        and x.tipo in ('gasto_tc', 'pago_tc')
@@ -1275,7 +1471,7 @@ begin
   end if;
 
   for v_ev in
-    select x.created_at as t, 0 as clase, x.tipo::text as tipo, abs(x.cantidad) as monto,
+    select x.created_at as t, 0 as clase, x.tipo::text as tipo, abs(coalesce(x.cantidad_tarjeta, x.cantidad)) as monto,
            x.id, x.fecha,
            abs(coalesce(x.aplicado_ciclo_anterior, 0)) + abs(coalesce(x.aplicado_actual, 0)) as reparto
       from transacciones x
@@ -1443,6 +1639,8 @@ grant execute on function borrar_mi_cuenta() to authenticated;
 --       · a una tarjeta de crédito, SIEMPRE en su ciclo abierto — si no hay,
 --         se abre como en cerrar_ciclo_tc: un cargo sin ciclo_id rompe el
 --         reparto al cerrar (el cierre solo migra los cargos de su ciclo);
+--       · a una tarjeta bimoneda, lo pagado en dólares o en euros va a su lado
+--         en dólares (en euros, convertido a dólares), como lo cobra el banco;
 --       · categoría: la del último gasto con ese mismo comercio, o "Otros",
 --         como SUGERENCIA: el pago queda en pagos_por_categorizar y la
 --         persona la confirma o la cambia en la app (sección 14);
@@ -1489,6 +1687,7 @@ declare
   v_tasa_imp   numeric;                -- centavos del perfil por 1 unidad del importe
   v_tasa_dest  numeric;                -- ídem, de la moneda destino
   v_convertido boolean := false;
+  v_lado       record;                 -- el lado en dólares de una tarjeta bimoneda
 begin
   if p_centavos is null or p_centavos <= 0 or p_centavos > 1000000000000 then
     return jsonb_build_object('ok', false, 'codigo', 'monto_invalido');
@@ -1532,16 +1731,40 @@ begin
   end if;
   v_destino := coalesce(v_map.cuenta, v_map.tc);
 
-  -- El importe viene en la moneda del pago; el movimiento va en la de la
-  -- cuenta (o tarjeta) destino. Si difieren, se convierte con el tipo de
-  -- cambio del perfil — el mismo que usa la app para sumar.
-  v_moneda_dest := coalesce(case when v_map.cuenta_id is not null then v_map.cuenta_moneda else v_map.tc_moneda end, 'GTQ');
-  v_iso_dest := case when v_moneda_dest in ('USD', 'EUR') then v_moneda_dest else v_perfil.moneda end;
   -- Un "$" a secas es dólares, salvo en un perfil cuya moneda también se
   -- escribe así (MONEDAS_SOPORTADAS): en México "$45.00" son pesos.
   v_moneda_imp := case when p_moneda = '$'
                        then case when v_perfil.moneda in ('MXN', 'DOP') then v_perfil.moneda else 'USD' end
                        else nullif(upper(btrim(p_moneda)), '') end;
+
+  -- Una tarjeta bimoneda (migración 20261206000000) cobra lo que se pagó en
+  -- moneda extranjera en su saldo en dólares: ahí va, a su lado en dólares (un
+  -- pago en euros, convertido a dólares abajo). En la moneda del perfil o sin
+  -- símbolo, a la tarjeta. Una moneda sin tipo de cambio (lempiras) también
+  -- se queda en la tarjeta, tal cual: en el lado se registraría como dólares.
+  if v_map.tarjeta_id is not null
+     and v_moneda_imp is distinct from v_perfil.moneda
+     and v_moneda_imp in ('USD', 'EUR') then
+    select id, dia_cierre, dia_pago, moneda
+      into v_lado
+      from tarjetas_credito
+     where tarjeta_principal_id = v_map.tarjeta_id
+       and user_id = v_uid
+       and moneda = 'USD'
+       and activa;
+    if found then
+      v_map.tarjeta_id := v_lado.id;
+      v_map.dia_cierre := v_lado.dia_cierre;
+      v_map.dia_pago   := v_lado.dia_pago;
+      v_map.tc_moneda  := v_lado.moneda;
+    end if;
+  end if;
+
+  -- El importe viene en la moneda del pago; el movimiento va en la de la
+  -- cuenta (o tarjeta) destino. Si difieren, se convierte con el tipo de
+  -- cambio del perfil — el mismo que usa la app para sumar.
+  v_moneda_dest := coalesce(case when v_map.cuenta_id is not null then v_map.cuenta_moneda else v_map.tc_moneda end, 'GTQ');
+  v_iso_dest := case when v_moneda_dest in ('USD', 'EUR') then v_moneda_dest else v_perfil.moneda end;
   -- Centavos de la moneda del perfil por una unidad de cada moneda, como
   -- tiposCambioDe en finanzas.ts: la del perfil vale 100. Una moneda sin tipo
   -- de cambio (un pago en lempiras) queda en null: se registra tal cual y la
