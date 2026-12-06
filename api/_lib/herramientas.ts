@@ -17,7 +17,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   calcAjusteParaSaldo, calcEstadisticasMes, calcTotalCuentas, comoMonedaCuenta, convertirMoneda, formatMoneda,
-  MONEDAS_EXTRANJERAS, monedaISO, tiposCambioDe, txnsEnMonedaBase, UNIDAD_MONEDA, type MonedaCuenta,
+  MONEDAS_EXTRANJERAS, monedaDeMovimiento, monedaISO, tiposCambioDe, txnsEnMonedaBase, UNIDAD_MONEDA, type MonedaCuenta,
   type MonedaExtranjera, type OpcionesMoneda, type TiposCambio, type Transaccion,
 } from '../../src/lib/finanzas.js'
 import { CATEGORIAS_GASTO, CATEGORIAS_INGRESO, hoyEn, zonaValida } from '../../src/lib/constants.js'
@@ -137,8 +137,27 @@ async function cargarTodasLasCuentas({ db, userId }: Contexto) {
   const porId = new Map((data ?? []).map(c => [c.id, { nombre: c.nombre, moneda: comoMonedaCuenta(c.moneda) }]))
   return {
     nombreDe: (id: string) => porId.get(id)?.nombre ?? id,
-    /** Un movimiento sin cuenta es de tarjeta: en la moneda del perfil. */
+    /** La moneda de una cuenta por su id (para un movimiento, `monedaDeMovimiento`). */
     monedaDe: (id: string | null | undefined): MonedaCuenta => (id && porId.get(id)?.moneda) || 'GTQ',
+    monedas: Object.fromEntries([...porId].map(([id, c]) => [id, c.moneda])) as Record<string, MonedaCuenta>,
+  }
+}
+
+/**
+ * Nombre y moneda de TODAS las tarjetas, también las archivadas: un cargo sin
+ * cuenta está en la moneda de su tarjeta, y el saldo en dólares de una
+ * bimoneda es otra fila (moneda 'USD') con el nombre de la tarjeta.
+ */
+async function cargarTodasLasTarjetas({ db, userId }: Contexto) {
+  const { data, error } = await db.from('tarjetas_credito').select('id, nombre, moneda').eq('user_id', userId)
+  if (error) fallo('leer tus tarjetas', error)
+  const porId = new Map((data ?? []).map(t => [t.id as string, { nombre: t.nombre as string, moneda: comoMonedaCuenta(t.moneda) }]))
+  return {
+    nombreDe: (id: string) => {
+      const t = porId.get(id)
+      return !t ? id : t.moneda === 'USD' ? `${t.nombre} (saldo en dólares)` : t.nombre
+    },
+    monedas: Object.fromEntries([...porId].map(([id, t]) => [id, t.moneda])) as Record<string, MonedaCuenta>,
   }
 }
 
@@ -259,7 +278,8 @@ const listarMovimientos: Herramienta = {
   titulo: 'Ver movimientos del mes',
   descripcion:
     'Lista los movimientos de un mes (el estado mensual): fecha, tipo, monto con signo (negativo = sale dinero) ' +
-    'en la moneda de su cuenta, categoría, descripción y cuenta o tarjeta. Tipos: ingreso, gasto, ajuste (saldos iniciales, correcciones y ' +
+    'en la moneda de su cuenta (uno de tarjeta sin cuenta, en la de la tarjeta: el saldo en dólares de una bimoneda es en dólares), ' +
+    'categoría, descripción y cuenta o tarjeta. Tipos: ingreso, gasto, ajuste (saldos iniciales, correcciones y ' +
     'transferencias), gasto_tc (compra con tarjeta de crédito) y pago_tc (pago de tarjeta).',
   esquema: {
     type: 'object',
@@ -275,12 +295,11 @@ const listarMovimientos: Herramienta = {
     const mes = leerMes(args.mes, perfil.hoy.slice(0, 7))
     const cuentaId = leerTextoOpcional(args.cuenta_id, 'cuenta_id', 64)
 
-    const [filas, cuentas, nombresTarjetas] = await Promise.all([
+    const [filas, cuentas, tarjetas] = await Promise.all([
       movimientosDelMes(ctx, mes, cuentaId),
       cargarTodasLasCuentas(ctx),
-      ctx.db.from('tarjetas_credito').select('id, nombre').eq('user_id', ctx.userId),
+      cargarTodasLasTarjetas(ctx),
     ])
-    const tarjetas = new Map((nombresTarjetas.data ?? []).map(t => [t.id, t.nombre]))
 
     const recortado = filas.length > MAX_LISTADO
     return {
@@ -288,7 +307,7 @@ const listarMovimientos: Herramienta = {
       cantidad: Math.min(filas.length, MAX_LISTADO),
       ...(recortado && { aviso: `Se muestran los ${MAX_LISTADO} más recientes; filtra por cuenta para ver el resto.` }),
       movimientos: filas.slice(0, MAX_LISTADO).map(t => {
-        const moneda = cuentas.monedaDe(t.cuenta_id)
+        const moneda = monedaDeMovimiento(t, cuentas.monedas, tarjetas.monedas)
         return {
           id: t.id,
           fecha: t.fecha,
@@ -299,7 +318,7 @@ const listarMovimientos: Herramienta = {
           categoria: t.categoria,
           descripcion: t.descripcion,
           ...(t.cuenta_id && { cuenta: cuentas.nombreDe(t.cuenta_id) }),
-          ...(t.tarjeta_id && { tarjeta: tarjetas.get(t.tarjeta_id) ?? t.tarjeta_id }),
+          ...(t.tarjeta_id && { tarjeta: tarjetas.nombreDe(t.tarjeta_id) }),
         }
       }),
     }
@@ -312,7 +331,8 @@ const resumenMes: Herramienta = {
   descripcion:
     'Ingresos, gastos, neto, porcentaje de ahorro y gasto por categoría de un mes, con los mismos criterios que ' +
     'la app: las compras con tarjeta cuentan como gasto y los pagos de tarjeta no (moverían la deuda dos veces). ' +
-    'Todo en la moneda del perfil: lo de cuentas en dólares o euros se convierte con los tipos de cambio del perfil.',
+    'Todo en la moneda del perfil: lo que está en dólares o euros (cuentas en otra moneda y el saldo en dólares de una ' +
+    'tarjeta bimoneda) se convierte con los tipos de cambio del perfil.',
   esquema: {
     type: 'object',
     properties: { mes: { type: 'string', description: 'YYYY-MM. Por defecto, el mes actual.' } },
@@ -324,18 +344,22 @@ const resumenMes: Herramienta = {
     const mes = leerMes(args.mes, perfil.hoy.slice(0, 7))
     // Sin el tope del listado: un resumen con filas de menos mentiría.
     const { desde, hasta } = rangoMes(mes)
-    const [{ data, error }, cuentas] = await Promise.all([
+    const [{ data, error }, cuentas, tarjetas] = await Promise.all([
       ctx.db
-        .from('transacciones').select('id, fecha, cantidad, descripcion, categoria, tipo, cuenta_id')
+        .from('transacciones').select('id, fecha, cantidad, descripcion, categoria, tipo, cuenta_id, tarjeta_id')
         .eq('user_id', ctx.userId).gte('fecha', desde).lte('fecha', hasta),
       cargarTodasLasCuentas(ctx),
+      cargarTodasLasTarjetas(ctx),
     ])
     if (error) fallo('leer tus movimientos', error)
-    const txns = (data ?? []) as (Transaccion & { cuenta_id: string | null })[]
-    // Como el Resumen de la app: una cuenta en otra moneda suma convertida.
-    const enOtra = txns.map(t => cuentas.monedaDe(t.cuenta_id)).filter(m => m !== 'GTQ')
+    const txns = (data ?? []) as (Transaccion & { cuenta_id: string | null; tarjeta_id: string | null })[]
+    // Como el Resumen de la app: lo que está en otra moneda (una cuenta, o el
+    // saldo en dólares de una bimoneda) suma convertido.
+    const monedaDe = (t: { cuenta_id?: string | null; tarjeta_id?: string | null }) =>
+      monedaDeMovimiento(t, cuentas.monedas, tarjetas.monedas)
+    const enOtra = txns.map(monedaDe).filter(m => m !== 'GTQ')
     const usadas = MONEDAS_EXTRANJERAS.filter(m => enOtra.includes(m))
-    const e = calcEstadisticasMes(txnsEnMonedaBase(txns, t => cuentas.monedaDe(t.cuenta_id), perfil.tipos))
+    const e = calcEstadisticasMes(txnsEnMonedaBase(txns, monedaDe, perfil.tipos))
     const fmt = formateadorEn(perfil)
     const porCategoria = Object.entries(e.porCategoria)
       .sort((a, b) => b[1] - a[1])
@@ -352,7 +376,7 @@ const resumenMes: Herramienta = {
       porcentaje_ahorro: e.pctAhorro,
       gastos_por_categoria: porCategoria,
       ...(enOtra.length > 0 && {
-        nota: `${enOtra.length} movimiento(s) de cuentas en otra moneda se convirtieron a ${perfil.moneda} (` +
+        nota: `${enOtra.length} movimiento(s) en otra moneda se convirtieron a ${perfil.moneda} (` +
           `${usadas.map(m => `${fmt(perfil.tipos[m] ?? 0)} por ${UNIDAD_MONEDA[m]}`).join('; ')}).`,
       }),
     }

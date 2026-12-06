@@ -307,7 +307,24 @@ describe('cuentas en dólares', () => {
     const { ctx } = conDolares()
     const r = await herramienta('resumen_mes').ejecutar(ctx, { mes: '2026-09' }) as { ingresos: number; nota?: string }
     expect(r.ingresos).toBe(8000 + 775)
-    expect(r.nota).toMatch(/1 movimiento\(s\) de cuentas en otra moneda se convirtieron a GTQ \(Q7\.75 por US\$1\)/)
+    expect(r.nota).toMatch(/1 movimiento\(s\) en otra moneda se convirtieron a GTQ \(Q7\.75 por US\$1\)/)
+  })
+
+  it('un cargo al saldo en dólares de una bimoneda se lista y se suma en dólares', async () => {
+    const { ctx, tablas } = conDolares()
+    tablas.tarjetas_credito.push(
+      { id: 'tc1', user_id: YO, nombre: 'Visa', moneda: 'GTQ' },
+      { id: 'tc1-usd', user_id: YO, nombre: 'Visa', moneda: 'USD', tarjeta_principal_id: 'tc1' },
+    )
+    tablas.transacciones.push({ id: 't5', user_id: YO, cuenta_id: null, tarjeta_id: 'tc1-usd', fecha: '2026-09-20', cantidad: -1500, descripcion: 'Steam', categoria: 'Entretenimiento', tipo: 'gasto_tc' })
+    const l = await herramienta('listar_movimientos').ejecutar(ctx, { mes: '2026-09' }) as {
+      movimientos: { id: string; moneda: string; monto: number; tarjeta?: string }[]
+    }
+    expect(l.movimientos.find(m => m.id === 't5')).toMatchObject({ moneda: 'USD', monto: -15, tarjeta: 'Visa (saldo en dólares)' })
+    expect(l.movimientos.find(m => m.id === 't3')).toMatchObject({ moneda: 'GTQ', tarjeta: 'Visa' })
+    const r = await herramienta('resumen_mes').ejecutar(ctx, { mes: '2026-09' }) as { gastos: number; nota?: string }
+    expect(r.gastos).toBe(25 + 100 + 116.25)   // Café, Súper y US$15 a Q7.75
+    expect(r.nota).toMatch(/^2 movimiento\(s\) en otra moneda/)
   })
 
   it('transferir entre monedas convierte lo que llega, o usa lo que dijo el banco', async () => {
