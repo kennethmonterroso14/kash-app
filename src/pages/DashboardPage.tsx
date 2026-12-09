@@ -31,7 +31,7 @@ import UltimosMovimientos from './dashboard/UltimosMovimientos'
 export default function DashboardPage() {
   const {
     userId, coloresCategorias, cuentas, totalPatrimonio, resumenTCs, tarjetas,
-    perfil, error: errores,
+    perfil, tiposCambio, error: errores,
   } = useSesion()
   const fechas = useFechas()
   const [mes, setMes] = useState(fechas.mesActual())
@@ -47,13 +47,14 @@ export default function DashboardPage() {
   const { txnsEnBase } = useMonedas()
   const stats = useMemo(() => calcEstadisticasMes(txnsEnBase(txns)), [txns, txnsEnBase])
   const disponibleReal = useMemo(
-    // La moneda va a la advertencia, que cita un monto.
-    () => calcDisponibleReal(totalPatrimonio, tarjetas, { moneda: perfil.moneda, locale: perfil.locale }),
-    [totalPatrimonio, tarjetas, perfil.moneda, perfil.locale],
+    // La moneda va a la advertencia, que cita un monto; los tipos de cambio,
+    // al lado en dólares de las tarjetas bimoneda.
+    () => calcDisponibleReal(totalPatrimonio, tarjetas, { moneda: perfil.moneda, locale: perfil.locale }, tiposCambio),
+    [totalPatrimonio, tarjetas, perfil.moneda, perfil.locale, tiposCambio],
   )
   const patrimonioNeto = useMemo(
-    () => calcPatrimonioNeto(totalPatrimonio, resumenInv.valor_total, tarjetas),
-    [totalPatrimonio, resumenInv.valor_total, tarjetas],
+    () => calcPatrimonioNeto(totalPatrimonio, resumenInv.valor_total, tarjetas, tiposCambio),
+    [totalPatrimonio, resumenInv.valor_total, tarjetas, tiposCambio],
   )
 
   const anillos = useMemo(

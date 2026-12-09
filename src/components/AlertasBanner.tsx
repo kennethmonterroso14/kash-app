@@ -1,8 +1,8 @@
 // src/components/AlertasBanner.tsx
 import { useCallback, useState, useEffect } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { supabase } from '../lib/supabase'
-import { calcAlertasTC, type AlertaTC, type TarjetaCredito } from '../lib/finanzas'
+import { agruparLadosTC, calcAlertasTC, type AlertaTC } from '../lib/finanzas'
+import { leerTarjetas } from '../hooks/useTarjetas'
 import { IconoAlerta, IconoCerrar, IconoReloj } from './iconos'
 import { useMoneda } from '../hooks/useMoneda'
 
@@ -17,7 +17,7 @@ const REFRESCO_MS = 60_000
 // La identidad de la alerta incluye el monto (o los días restantes): descartar
 // un vencido de Q2,500 no debe silenciar otro monto distinto de la misma TC.
 const claveAlerta = (a: AlertaTC): string =>
-  `${a.tipo}-${a.tc.id}-${a.monto ?? a.diasRestantes ?? 0}`
+  `${a.tipo}-${a.tc.id}-${a.monto ?? a.diasRestantes ?? 0}-${a.montoDolares ?? 0}`
 
 export default function AlertasBanner({ userId }: Props) {
   const fmt = useMoneda()
@@ -27,18 +27,16 @@ export default function AlertasBanner({ userId }: Props) {
 
   const cargar = useCallback(async () => {
     if (!userId) return null
-    const { data, error } = await supabase
-      .from('tarjetas_credito')
-      .select('id, nombre, banco, ultimos_4, limite_credito, deuda_actual, deuda_ciclo_anterior, dia_cierre, dia_pago, color, activa')
-      .eq('user_id', userId)
-      .eq('activa', true)
-    if (error) {
+    // La misma lectura que la sesión: el lado en dólares de una bimoneda va
+    // colgado de su tarjeta y da UNA alerta con lo de los dos saldos.
+    const { filas, error } = await leerTarjetas(userId)
+    if (error !== null) {
       // Las alertas son derivadas: si la consulta falla se conservan las
       // anteriores en lugar de afirmar que no hay ninguna.
       console.error('Error al cargar alertas de TC:', error)
       return null
     }
-    return calcAlertasTC((data ?? []) as TarjetaCredito[])
+    return calcAlertasTC(agruparLadosTC(filas.filter(f => f.activa)))
   }, [userId])
 
   useEffect(() => {
@@ -89,8 +87,13 @@ export default function AlertasBanner({ userId }: Props) {
           // nombre largo ("Mastercard BAC Estudiante") lo cortaba justo en la
           // parte que importa.
           const titulo = alerta.tc.nombre
+          // Lo vencido en cada moneda: 0 en quetzales si solo debe dólares.
+          const vencidoTexto = [
+            ...(alerta.monto ? [fmt(alerta.monto)] : []),
+            ...(alerta.montoDolares ? [fmt(alerta.montoDolares, 'USD')] : []),
+          ].join(' + ')
           const detalle = vencido
-            ? `Pago vencido · ${fmt(alerta.monto!)}`
+            ? `Pago vencido · ${vencidoTexto}`
             : `Cierra ${dias === 0 ? 'hoy' : dias === 1 ? 'mañana' : `en ${dias} días`} · corte el día ${alerta.tc.dia_cierre}`
           return (
             <li key={key} className="flex items-center gap-3 py-2.5 border-t border-perimetro first:border-t-0">

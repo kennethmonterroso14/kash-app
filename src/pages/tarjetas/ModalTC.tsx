@@ -3,8 +3,10 @@ import BotonConfirmar from '../../components/BotonConfirmar'
 import Aviso from '../../components/Aviso'
 import Campo from '../../components/Campo'
 import Hoja from '../../components/Hoja'
+import Interruptor from '../../components/Interruptor'
 import { toCentavos, type TarjetaCredito } from '../../lib/finanzas'
 import { useSesion } from '../../context/sesion'
+import { useMoneda } from '../../hooks/useMoneda'
 
 // Los colores que el usuario le puede poner a una tarjeta. Son data (se guardan
 // en la fila), no decoración: no cambian si cambia el tema.
@@ -29,8 +31,14 @@ interface Props {
  * a mano; al montarse el modal cuando se abre, el reset es el montaje.
  */
 export default function ModalTC({ tc, onCerrar }: Props) {
-  const { agregarTC, actualizarTC, archivarTC } = useSesion()
+  const { agregarTC, actualizarTC, archivarTC, tarjetasBimoneda, perfil } = useSesion()
+  const fmt = useMoneda()
   const editando = !!tc
+  // Bimoneda: un saldo aparte en dólares. No se ofrece sin la migración, ni
+  // con el perfil en dólares (sería un saldo en dólares al lado de otro).
+  const ofrecerDolares = tarjetasBimoneda && perfil.moneda !== 'USD'
+  const lado = tc?.dolares ?? null
+  const debeDolares = lado ? lado.deuda_actual + lado.deuda_ciclo_anterior : 0
 
   const [nombre, setNombre] = useState(tc?.nombre ?? '')
   const [banco,  setBanco]  = useState(tc?.banco ?? '')
@@ -39,6 +47,7 @@ export default function ModalTC({ tc, onCerrar }: Props) {
   const [cierre, setCierre] = useState(tc ? String(tc.dia_cierre) : '')
   const [pago,   setPago]   = useState(tc ? String(tc.dia_pago) : '')
   const [color,  setColor]  = useState(tc?.color ?? COLORES_TC[0])
+  const [dolares, setDolares] = useState(!!lado)
   const [guardando, setGuardando] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
@@ -72,8 +81,9 @@ export default function ModalTC({ tc, onCerrar }: Props) {
     }
     try {
       setGuardando(true)
-      if (tc) await actualizarTC(tc.id, campos)
-      else    await agregarTC(campos)
+      // Al editar, el saldo en dólares solo se toca si cambió.
+      if (tc) await actualizarTC(tc.id, { ...campos, ...(dolares !== !!lado && { dolares }) })
+      else    await agregarTC({ ...campos, dolares })
       onCerrar()
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : 'Error al guardar')
@@ -113,6 +123,7 @@ export default function ModalTC({ tc, onCerrar }: Props) {
           etiqueta="Límite de crédito (Q)" placeholder="0.00" inputMode="decimal"
           value={limite} onChange={e => setLimite(e.target.value)}
           clase="tabular-nums"
+          pista={dolares ? 'Uno solo: lo que debes en dólares también lo consume.' : undefined}
         />
         <div className="grid grid-cols-2 gap-3">
           <Campo
@@ -126,6 +137,31 @@ export default function ModalTC({ tc, onCerrar }: Props) {
             clase="tabular-nums"
           />
         </div>
+
+        {ofrecerDolares && (
+          <div className="bg-vidrio-relleno rounded-control p-3">
+            <div className="flex items-center gap-3">
+              <div className="flex-1 min-w-0">
+                <p className="text-text text-[15px] font-semibold">Cobra también en dólares</p>
+                <p className="text-textDim text-[13px] mt-0.5">
+                  Tarjeta bimoneda: lo que compres en dólares va a un saldo aparte, con el mismo límite y las mismas fechas.
+                </p>
+              </div>
+              <Interruptor
+                etiqueta="Cobra también en dólares"
+                activo={dolares}
+                // Con deuda en dólares no se apaga: quedaría fuera de la app.
+                disabled={dolares && debeDolares > 0}
+                onCambiar={setDolares}
+              />
+            </div>
+            {dolares && debeDolares > 0 && (
+              <p className="text-textDim text-[13px] mt-2">
+                Debe <span className="tabular-nums">{fmt(debeDolares, 'USD')}</span> en dólares: se puede apagar cuando esté pagado.
+              </p>
+            )}
+          </div>
+        )}
 
         <div>
           <p className="text-textDim text-xs mb-2 tracking-micro">Color de la tarjeta</p>

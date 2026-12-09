@@ -80,7 +80,7 @@ export default function PagosPorCategorizar({ userId }: Props) {
         <Hoja titulo={n === 1 ? 'Elige la categoría' : `Elige la categoría · quedan ${n}`} onCerrar={() => setAbierta(false)}>
           <div className="text-center">
             <p className="text-text text-[34px] leading-[40px] font-bold tabular-nums tracking-display">
-              {fmt(Math.abs(actual.cantidad), monedaDe(actual.cuenta_id))}
+              {fmt(Math.abs(actual.cantidad), monedaDe(actual))}
             </p>
             <p className="text-text text-[17px] font-semibold mt-1 truncate">{actual.descripcion}</p>
             <p className="text-textDim text-[13px]">

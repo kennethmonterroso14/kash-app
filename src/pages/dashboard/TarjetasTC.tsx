@@ -1,4 +1,4 @@
-import type { ResumenTC, TarjetaCredito } from '../../lib/finanzas'
+import { deudaPorMoneda, type ResumenTC, type TarjetaCredito } from '../../lib/finanzas'
 import { useMoneda } from '../../hooks/useMoneda'
 import { IconoAlerta } from '../../components/iconos'
 
@@ -44,7 +44,7 @@ export default function TarjetasTC({ resumenTCs }: Props) {
                   style={{ width: `${Math.min(resumen.pct_uso, 100)}%` }}
                 />
               </div>
-              {tc.deuda_ciclo_anterior > 0 && (
+              {deudaPorMoneda(tc, 'anterior').length > 0 && (
                 <p className="text-[11px] font-semibold flex items-center gap-1">
                   <IconoAlerta size={12} className="shrink-0" /> Pago pendiente
                 </p>

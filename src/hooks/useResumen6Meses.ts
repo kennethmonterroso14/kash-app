@@ -13,7 +13,7 @@ export interface ResumenMes {
   gastos: number   // centavos (positivo)
 }
 
-interface FilaMes { fecha: string; cantidad: number; tipo: string; cuenta_id: string | null }
+interface FilaMes { fecha: string; cantidad: number; tipo: string; cuenta_id: string | null; tarjeta_id: string | null }
 
 export function useResumen6Meses(userId: string | undefined) {
   // Las fechas salen de la zona del usuario. Este hook se monta desde una
@@ -50,7 +50,8 @@ export function useResumen6Meses(userId: string | undefined) {
 
     supabase
       .from('transacciones')
-      .select('fecha, cantidad, tipo, cuenta_id')
+      // `tarjeta_id`: un cargo sin cuenta está en la moneda de su tarjeta.
+      .select('fecha, cantidad, tipo, cuenta_id, tarjeta_id')
       .eq('user_id', userId)
       .gte('fecha', desde)
       .lt('fecha', hastaExcl)
@@ -82,7 +83,7 @@ export function useResumen6Meses(userId: string | undefined) {
       const key = t.fecha.substring(0, 7)
       if (!map[key]) return
       // En quetzales: lo de una cuenta en dólares entra convertido.
-      const valor = enBase(t.cantidad, monedaDe(t.cuenta_id))
+      const valor = enBase(t.cantidad, monedaDe(t))
       if (t.tipo === 'ingreso') map[key].ingresos += valor
       // gasto_tc también es gasto, igual que en calcEstadisticasMes.
       // pago_tc NO lo es: solo traslada deuda.

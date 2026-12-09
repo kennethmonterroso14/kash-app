@@ -406,9 +406,75 @@ export interface TarjetaCredito {
   dia_pago: number
   color: string
   activa: boolean
+  /**
+   * La moneda de las deudas de la fila: 'GTQ' (la del perfil) en una tarjeta,
+   * 'USD' en su lado en dólares. Ausente = la del perfil.
+   */
+  moneda?: MonedaCuenta
+  /** En un lado en dólares, la tarjeta de la que es; null o ausente en una tarjeta. */
+  tarjeta_principal_id?: string | null
+  /**
+   * El lado en dólares de una tarjeta bimoneda: otra fila de
+   * `tarjetas_credito`, con sus dos buckets de deuda en dólares, que comparte
+   * el límite y las fechas de esta. Lo cuelga `agruparLadosTC`.
+   */
+  dolares?: TarjetaCredito | null
+}
+
+/**
+ * Las filas de `tarjetas_credito` como las usa la app: cada lado en dólares
+ * colgado de su tarjeta (`dolares`), y en la lista solo las tarjetas. Un lado
+ * cuya tarjeta no vino en `filas` no aparece.
+ */
+export function agruparLadosTC(filas: TarjetaCredito[]): TarjetaCredito[] {
+  const lados = new Map(
+    filas.filter(f => f.tarjeta_principal_id && f.moneda === 'USD').map(f => [f.tarjeta_principal_id, f]),
+  )
+  return filas
+    .filter(f => !f.tarjeta_principal_id)
+    .map(f => ({ ...f, dolares: lados.get(f.id) ?? null }))
+}
+
+/**
+ * Las dos deudas de una tarjeta en la moneda del perfil, con su lado en
+ * dólares convertido. Es lo que se SUMA (deuda total, disponible, uso del
+ * límite, patrimonio); lo que se muestra va por lado y en su moneda.
+ */
+export function deudasTC(tc: TarjetaCredito, tipos: TiposCambio): { anterior: number; actual: number } {
+  const lados = tc.dolares ? [tc, tc.dolares] : [tc]
+  return {
+    anterior: lados.reduce((s, l) => s + aMonedaBase(l.deuda_ciclo_anterior, l.moneda, tipos), 0),
+    actual:   lados.reduce((s, l) => s + aMonedaBase(l.deuda_actual, l.moneda, tipos), 0),
+  }
+}
+
+/**
+ * Lo que una tarjeta debe en un bucket, por moneda y sin conversión, para el
+ * texto ("Q500.00 + US$15.00"): solo las monedas en que debe algo.
+ */
+export function deudaPorMoneda(
+  tc: TarjetaCredito,
+  bucket: 'anterior' | 'actual',
+): { centavos: number; moneda: MonedaCuenta }[] {
+  const lados = tc.dolares ? [tc, tc.dolares] : [tc]
+  return lados
+    .map(l => ({
+      centavos: bucket === 'anterior' ? l.deuda_ciclo_anterior : l.deuda_actual,
+      moneda: l.moneda ?? 'GTQ',
+    }))
+    .filter(d => d.centavos > 0)
+}
+
+/** La deuda de todas las tarjetas, en la moneda del perfil. */
+export function calcDeudaTotalTC(tarjetas: TarjetaCredito[], tipos: TiposCambio): number {
+  return tarjetas.reduce((s, tc) => {
+    const d = deudasTC(tc, tipos)
+    return s + d.anterior + d.actual
+  }, 0)
 }
 
 export interface ResumenTC {
+  // Con el lado en dólares de una bimoneda convertido: el límite es uno solo.
   disponible: number           // limite - deuda_actual
   deuda_total: number          // deuda_actual + deuda_ciclo_anterior
   pct_uso: number              // 0-100
@@ -422,14 +488,14 @@ export interface ResumenTC {
 /**
  * La tarjeta con el pago más cercano que TODAVÍA debe algo del ciclo cerrado
  * (`deuda_ciclo_anterior > 0`), para la fila "próximo pago" de Resumen. La
- * deuda del ciclo abierto no cuenta: no vence en este pago. Sin nada que pagar
- * devuelve null.
+ * deuda del ciclo abierto no cuenta: no vence en este pago. En una bimoneda
+ * cuenta lo de cualquiera de los dos lados. Sin nada que pagar devuelve null.
  */
 export function calcProximoPagoTC<T extends { tc: TarjetaCredito; resumen: ResumenTC }>(
   resumenTCs: T[],
 ): T | null {
   return resumenTCs
-    .filter(r => r.tc.deuda_ciclo_anterior > 0)
+    .filter(r => deudaPorMoneda(r.tc, 'anterior').length > 0)
     .reduce<T | null>((min, r) => (!min || r.resumen.dias_para_pago < min.resumen.dias_para_pago ? r : min), null)
 }
 
@@ -489,10 +555,15 @@ function _proximaFechaDelDia(desde: Date, dia: number): Date {
   return siguiente
 }
 
-export function calcResumenTC(tc: TarjetaCredito): ResumenTC {
-  const disponible = tc.limite_credito - tc.deuda_actual
-  const deuda_total = tc.deuda_actual + tc.deuda_ciclo_anterior
-  const pct_uso = Math.round((tc.deuda_actual / tc.limite_credito) * 100)
+/**
+ * `tipos` convierte el lado en dólares de una bimoneda: comparte el límite, así
+ * que lo que se compró en dólares también lo consume. Sin lado no se usa.
+ */
+export function calcResumenTC(tc: TarjetaCredito, tipos: TiposCambio): ResumenTC {
+  const deudas = deudasTC(tc, tipos)
+  const disponible = tc.limite_credito - deudas.actual
+  const deuda_total = deudas.actual + deudas.anterior
+  const pct_uso = Math.round((deudas.actual / tc.limite_credito) * 100)
   const estado = pct_uso >= 90 ? 'critico' : pct_uso >= 70 ? 'alerta' : 'ok'
 
   const hoy = new Date()
@@ -515,15 +586,18 @@ export function calcResumenTC(tc: TarjetaCredito): ResumenTC {
 /**
  * `moneda` entra por parámetro porque una de las tres advertencias cita un
  * monto, y con la moneda cableada un usuario en dólares leería quetzales. La
- * función sigue siendo pura: las opciones son datos, no contexto.
+ * función sigue siendo pura: las opciones son datos, no contexto. `tipos`
+ * convierte el lado en dólares de las bimoneda.
  */
 export function calcDisponibleReal(
   saldoCuentas: number,
   tarjetas: TarjetaCredito[],
   moneda: OpcionesMoneda,
+  tipos: TiposCambio,
 ): DisponibleReal {
-  const deuda_tc_vencida    = tarjetas.reduce((s, tc) => s + tc.deuda_ciclo_anterior, 0)
-  const deuda_tc_acumulando = tarjetas.reduce((s, tc) => s + tc.deuda_actual, 0)
+  const deudas = tarjetas.map(tc => deudasTC(tc, tipos))
+  const deuda_tc_vencida    = deudas.reduce((s, d) => s + d.anterior, 0)
+  const deuda_tc_acumulando = deudas.reduce((s, d) => s + d.actual, 0)
   const deuda_total_tc      = deuda_tc_vencida + deuda_tc_acumulando
   const disponible_real     = saldoCuentas - deuda_total_tc
 
@@ -548,12 +622,11 @@ export function calcDisponibleReal(
 export function calcPatrimonioNeto(
   saldoCuentas: number,
   valorInversiones: number,
-  tarjetas: TarjetaCredito[]
+  tarjetas: TarjetaCredito[],
+  tipos: TiposCambio,
 ): PatrimonioNeto {
   const activos  = saldoCuentas + valorInversiones
-  const pasivos  = tarjetas.reduce(
-    (s, tc) => s + tc.deuda_actual + tc.deuda_ciclo_anterior, 0
-  )
+  const pasivos  = calcDeudaTotalTC(tarjetas, tipos)
   const neto     = activos - pasivos
   const tendencia = neto > 0 ? 'positiva' : neto < 0 ? 'negativa' : 'neutral'
   return { activos, pasivos, neto, tendencia }
@@ -687,20 +760,37 @@ export function calcTotalCuentas(
 /**
  * Los movimientos con `cantidad` en la moneda del perfil, para SUMARLOS
  * (`calcEstadisticasMes`, presupuestos, el neto de un día). No para mostrarlos:
- * una fila se muestra en la moneda de su cuenta.
+ * una fila se muestra en su moneda (`monedaDeMovimiento`).
  *
- * `monedaDe` resuelve la moneda de la cuenta del movimiento; uno de tarjeta no
- * tiene cuenta y es en quetzales. Los que no cambian se devuelven tal cual.
+ * `monedaDe` resuelve la moneda de cada movimiento. Los que no cambian se
+ * devuelven tal cual.
  */
-export function txnsEnMonedaBase<T extends { cantidad: number; cuenta_id?: string | null }>(
+export function txnsEnMonedaBase<T extends { cantidad: number }>(
   txns: T[],
-  monedaDe: (cuentaId: string | null | undefined) => string,
+  monedaDe: (t: T) => string,
   tipos: TiposCambio,
 ): T[] {
   return txns.map(t => {
-    const cantidad = aMonedaBase(t.cantidad, monedaDe(t.cuenta_id), tipos)
+    const cantidad = aMonedaBase(t.cantidad, monedaDe(t), tipos)
     return cantidad === t.cantidad ? t : { ...t, cantidad }
   })
+}
+
+/**
+ * La moneda de `cantidad` en un movimiento: la de su cuenta. Uno sin cuenta es
+ * de tarjeta y está en la moneda de la tarjeta (un cargo al lado en dólares de
+ * una bimoneda, en dólares). Un `pago_tc` sí tiene cuenta: su `cantidad` es lo
+ * que salió de ella, aunque haya bajado deuda en otra moneda
+ * (`cantidad_tarjeta`).
+ */
+export function monedaDeMovimiento(
+  t: { cuenta_id?: string | null; tarjeta_id?: string | null },
+  monedasCuentas: Readonly<Partial<Record<string, MonedaCuenta>>>,
+  monedasTarjetas: Readonly<Partial<Record<string, MonedaCuenta>>>,
+): MonedaCuenta {
+  if (t.cuenta_id) return monedasCuentas[t.cuenta_id] ?? 'GTQ'
+  if (t.tarjeta_id) return monedasTarjetas[t.tarjeta_id] ?? 'GTQ'
+  return 'GTQ'
 }
 
 /**
@@ -819,7 +909,8 @@ export interface AlertaTC {
   tipo: 'cierre_proximo' | 'pago_vencido'
   tc: TarjetaCredito
   diasRestantes?: number   // para cierre_proximo (0-3)
-  monto?: number           // para pago_vencido (centavos)
+  monto?: number           // para pago_vencido (centavos, en la moneda de la tarjeta)
+  montoDolares?: number    // ídem, lo vencido del lado en dólares de una bimoneda
 }
 
 /**
@@ -899,15 +990,20 @@ export function calcAlertasTC(
   const alertas: AlertaTC[] = []
 
   for (const tc of tarjetas) {
-    // Pago vencido
-    if (tc.deuda_ciclo_anterior > 0) {
+    // Pago vencido. Una bimoneda da UNA alerta con lo de sus dos lados: es una
+    // sola tarjeta con un solo día de pago.
+    const enDolares = tc.dolares?.deuda_ciclo_anterior ?? 0
+    if (tc.deuda_ciclo_anterior > 0 || enDolares > 0) {
       const diaPagoEsteMes = new Date(
         hoy.getFullYear(),
         hoy.getMonth(),
         _diaClamp(hoy.getFullYear(), hoy.getMonth(), tc.dia_pago)
       )
       if (hoy >= diaPagoEsteMes) {
-        alertas.push({ tipo: 'pago_vencido', tc, monto: tc.deuda_ciclo_anterior })
+        alertas.push({
+          tipo: 'pago_vencido', tc, monto: tc.deuda_ciclo_anterior,
+          ...(enDolares > 0 && { montoDolares: enDolares }),
+        })
       }
     }
     // Cierre próximo

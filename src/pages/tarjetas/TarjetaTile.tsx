@@ -1,4 +1,4 @@
-import type { ResumenTC, TarjetaCredito } from '../../lib/finanzas'
+import { deudaPorMoneda, type ResumenTC, type TarjetaCredito } from '../../lib/finanzas'
 import { useMoneda } from '../../hooks/useMoneda'
 import { IconoEditar, IconoAlerta, IconoChevron } from '../../components/iconos'
 
@@ -17,6 +17,10 @@ interface Props {
  * últimos 4 y disponible) y, debajo, el panel de vidrio del ciclo con la deuda
  * por bucket y las acciones.
  *
+ * Una bimoneda muestra cada saldo en su moneda, como el banco: el ciclo actual
+ * en quetzales y en dólares, y lo pendiente de pago de los dos. El disponible
+ * y el uso son uno solo, porque el límite es compartido.
+ *
  * El texto de la cara es siempre blanco sobre el color que eligió el usuario;
  * un velo oscuro en diagonal garantiza el contraste aunque elija un color claro.
  */
@@ -24,6 +28,8 @@ export default function TarjetaTile({
   tc, resumen, onEditar, onCargo, onPago, onCerrarCiclo, onHistorial,
 }: Props) {
   const fmt = useMoneda()
+  const lado = tc.dolares
+  const pendiente = deudaPorMoneda(tc, 'anterior')
 
   // Clases LITERALES y no `bg-${estado}`: el JIT de Tailwind busca los nombres
   // como texto en el fuente, así que una clase armada por interpolación no se
@@ -89,6 +95,9 @@ export default function TarjetaTile({
           <div className="bg-vidrio-relleno rounded-control py-2">
             <dt className="text-textDim text-[12px]">Ciclo actual</dt>
             <dd className="text-text text-[14px] font-semibold tabular-nums">{fmt(tc.deuda_actual)}</dd>
+            {lado && (
+              <dd className="text-text text-[14px] font-semibold tabular-nums">{fmt(lado.deuda_actual, 'USD')}</dd>
+            )}
           </div>
           <div className="bg-vidrio-relleno rounded-control py-2">
             <dt className="text-textDim text-[12px]">Cierre</dt>
@@ -100,11 +109,13 @@ export default function TarjetaTile({
           </div>
         </dl>
 
-        {tc.deuda_ciclo_anterior > 0 && (
+        {pendiente.length > 0 && (
           <div className="bg-danger/10 border border-danger/20 rounded-control p-3">
             <p className="text-danger text-[13px] font-semibold flex items-start gap-1">
               <IconoAlerta size={14} className="shrink-0 mt-0.5" />
-              <span>Pagar {fmt(tc.deuda_ciclo_anterior)} antes del día {tc.dia_pago}</span>
+              <span>
+                Pagar <span className="tabular-nums">{pendiente.map(d => fmt(d.centavos, d.moneda)).join(' + ')}</span> antes del día {tc.dia_pago}
+              </span>
             </p>
             <p className="text-danger/80 text-[12px] mt-0.5">
               {resumen.dias_para_pago} días restantes para el pago
@@ -127,7 +138,7 @@ export default function TarjetaTile({
           </button>
           <button
             onClick={onCerrarCiclo}
-            disabled={tc.deuda_actual === 0}
+            disabled={deudaPorMoneda(tc, 'actual').length === 0}
             className="presionable flex-1 h-10 rounded-full bg-vidrio-relleno text-textDim text-[14px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Cerrar ciclo

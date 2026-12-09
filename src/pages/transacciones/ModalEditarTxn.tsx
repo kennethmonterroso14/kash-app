@@ -19,7 +19,7 @@ export default function ModalEditarTxn({ txn, actualizar, onCerrar }: Props) {
   const { categoriasGasto, categoriasIngreso } = useSesion()
   const { monedaDe, simbolo: simboloDe } = useMonedas()
   // El monto está en la moneda de su cuenta (US$ si la cuenta es en dólares).
-  const simbolo = simboloDe(monedaDe(txn.cuenta_id))
+  const simbolo = simboloDe(monedaDe(txn))
   // Ver la nota de htmlFor en ModalNuevoMovimiento.
 
   const [cantidad, setCantidad] = useState(String(Math.abs(txn.cantidad) / 100))

@@ -31,8 +31,8 @@ const CABECERAS = ['fecha', 'descripcion', 'categoria', 'tipo', 'cantidad', 'mon
 interface Nombres {
   cuenta: (id: string) => string
   tarjeta: (id: string) => string
-  /** La moneda de la cuenta del movimiento; sin cuenta (tarjeta), quetzales. */
-  moneda?: (cuentaId: string | null) => string
+  /** La moneda del movimiento (la de su cuenta, o sin cuenta la de su tarjeta). Sin esto, quetzales. */
+  moneda?: (t: Transaccion) => string
 }
 
 /**
@@ -49,10 +49,10 @@ export function construirCSV(txns: Transaccion[], nombres: Nombres): string {
     csvCampo(t.categoria),
     csvCampo(t.tipo),
     // En unidades y no en centavos: el archivo es para leerlo en una hoja de
-    // cálculo, no para volver a importarlo. En la moneda de SU cuenta, con la
+    // cálculo, no para volver a importarlo. En la moneda del movimiento, con la
     // columna siguiente diciendo cuál: una cuenta en dólares exporta dólares.
     csvNumero(t.cantidad),
-    csvCampo(nombres.moneda?.(t.cuenta_id) ?? 'GTQ'),
+    csvCampo(nombres.moneda?.(t) ?? 'GTQ'),
     csvCampo(
       t.cuenta_id ? nombres.cuenta(t.cuenta_id)
       : t.tarjeta_id ? nombres.tarjeta(t.tarjeta_id)

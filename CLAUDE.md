@@ -20,7 +20,7 @@ npm run test:sql                 # triggers y RPCs contra un PostgreSQL local (v
 are missing, so `npm run dev` needs `.env.local` (copy `.env.example`). `npm run build` and
 `npm test` do not.
 
-State of the checks on a clean tree: `build`, `test` (409 tests) and `lint` (0 problems) all pass.
+State of the checks on a clean tree: `build`, `test` (426 tests) and `lint` (0 problems) all pass.
 `npm run test:sql` is separate — it needs a local PostgreSQL, so it is not part of `npm test`.
 Keep it that way — a red check now means your change broke it.
 
@@ -136,7 +136,7 @@ resort, not the plan). Never introduce floats or store quetzales.
 | `gasto` | negative (DB constraint) | |
 | `ajuste` | either | opening balances, manual corrections, and both legs of a transfer |
 | `gasto_tc` | negative | `cuenta_id` is NULL, `tarjeta_id` + `ciclo_id` set — hits card debt, not a bank account |
-| `pago_tc` | negative | debits `cuenta_id` *and* reduces card debt via the trigger |
+| `pago_tc` | negative | debits `cuenta_id` *and* reduces card debt via the trigger — by `cantidad_tarjeta` when the account is in another currency |
 
 Consequences: a transfer is two rows inserted in one call (`categoria: 'Transferencia'`,
 `tipo: 'ajuste'`, `-cantidad` / `+cantidad`); "adjust balance" on a cuenta is an `ajuste` row;
@@ -206,10 +206,10 @@ migration), and that is what the account sheet offers.
 The rule is **what sums converts, what displays keeps its currency.** The provider's
 `totalPatrimonio` is `calcTotalCuentas` (converted), and month stats, the 6-month chart, budgets
 and day nets go through `useMonedas().txnsEnBase` / `enBase`; a row shows
-`fmt(t.cantidad, monedaDe(t.cuenta_id))`. `monedasCuentas` in the session maps **every** account,
-archived ones too, because their movements stay in the history. A movement without an account (a
-card's) is in the profile currency, and so are cards — so a `pago_tc` only comes from an account
-in the profile currency: the trigger lowers the debt by the same number it debits. A transfer
+`fmt(t.cantidad, monedaDe(t))`. `monedasCuentas` in the session maps **every** account,
+archived ones too, because their movements stay in the history. A movement without an account is
+a card's and is in **its card's** currency (see **Bi-currency cards**); a `pago_tc` from an account
+in another currency carries `cantidad_tarjeta`. A transfer
 between currencies stores each leg in its account's currency (`cantidadDestino`), so the legs don't
 sum to zero. Changing an account's currency **relabels, it does not convert**.
 
@@ -218,6 +218,26 @@ re-reads without it and `monedaCuentasDisponible` is false (the selector hides),
 the same way, and `/api/atajo` falls back to the 4-argument RPC. Without
 `20261204000000_cuentas_euros.sql` the provider re-reads the profile without the euro's columns (its
 optional groups work like `acento`'s), `monedasDisponibles` leaves EUR out, and the MCP refuses it.
+
+**Bi-currency cards** (migration `20261206000000_tarjetas_bimoneda.sql`): a card that bills dollar
+purchases to a separate balance has a **dollar side** — another `tarjetas_credito` row with
+`moneda = 'USD'` and `tarjeta_principal_id` pointing at the card — so `trg_deuda_tc`, the cycles,
+`deuda_tc_derivada` and `verificar_reparto_tc` work per side unchanged. Two triggers (`schema.sql`
+§6b) make the side mirror its card (name, limit, days, color; archived with it), so never edit a
+side directly, and `cerrar_ciclo_tc` closes the side in the same transaction. The limit is
+**shared**: `calcResumenTC(tc, tiposCambio)` / `deudasTC` convert the side (its own
+`limite_credito` is a copy, unused). `useTarjetas` reads every row (`leerTarjetas`, archived
+too) and `agruparLadosTC` hangs the side on its card as `tc.dolares`, so `tarjetas` lists only
+cards; `registrarCargo` / `registrarPago` take `{ tarjeta_id, moneda }` and resolve the row. A
+movement's currency is **its account's, or without an account its card's**
+(`monedaDeMovimiento`; `useMonedas().monedaDe(t)` takes the movement, and the session's
+`monedasTarjetas` maps every row). A `pago_tc` from an account in another currency stores what left
+the account in `cantidad` and what the debt dropped in `cantidad_tarjeta` (card currency): the debt
+trigger, the derivation and the verification use `coalesce(cantidad_tarjeta, cantidad)`, and
+`trg_moneda_pago_tc` rejects a cross-currency payment without it. Apple Pay sends dollars or euros
+paid with a bi-currency card to its dollar side. Without the migration `useTarjetas` re-reads
+without `tarjeta_principal_id`, `tarjetasBimoneda` is false (no "Cobra también en dólares") and the
+payment sheet only offers accounts in the balance's currency.
 
 **Recurring payments**: `useAutoApplyPagos` runs once per session per user, keyed by a `useRef` on
 the user id. It is mounted by `<AutoAplicarPagos>` **inside** the provider, not from `App.tsx`,
