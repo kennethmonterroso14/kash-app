@@ -32,10 +32,10 @@ export default function PasosAtajo() {
       <h2 id="pasos-titulo" className="text-text text-[16px] font-semibold mb-3">3. La automatización en tu iPhone</h2>
       <ol className="space-y-4">
         <Paso n={1}>
-          <p>Abre <Dato>Atajos</Dato> → <Dato>Automatización</Dato> → <Dato>+</Dato> → <Dato>Transacción</Dato> (Transaction). En las versiones de iOS que guardan las automatizaciones como atajos, empieza con el <Dato>+</Dato> de la lista de atajos.</p>
+          <p>Abre <Dato>Atajos</Dato> → <Dato>Automatización</Dato> → <Dato>+</Dato> → <Dato>Transacción</Dato> (Transaction). Si no hay pestaña Automatización y Atajos avisa que las automatizaciones ahora se guardan como atajos (Your automations are now saved as shortcuts), toca el <Dato>+</Dato> de la lista de atajos y elige <Dato>Transacción</Dato>.</p>
         </Paso>
         <Paso n={2}>
-          <p>Elige solo las tarjetas que agregaste en el paso 2 y deja todas las categorías. Marca <Dato>Ejecutar inmediatamente</Dato> (Run Immediately), o apaga <Dato>Confirmar antes de ejecutar</Dato> (Confirm Before Run). Luego <Dato>Nuevo atajo en blanco</Dato>.</p>
+          <p>Elige solo las tarjetas que agregaste arriba, en «Tus tarjetas de Wallet», y deja todas las categorías. Marca <Dato>Ejecutar inmediatamente</Dato> (Run Immediately), o apaga <Dato>Confirmar antes de ejecutar</Dato> (Confirm Before Run). Luego <Dato>Nuevo atajo en blanco</Dato>.</p>
         </Paso>
         <Paso n={3}>
           <p>Agrega la acción <Dato>Obtener contenido de URL</Dato> (Get Contents of URL) con esta dirección:</p>
@@ -53,7 +53,7 @@ export default function PasosAtajo() {
         <Paso n={4}>
           <p>Toca <Dato>Mostrar más</Dato> (Show More). Método: <Dato>POST</Dato>. Deja <Dato>Encabezados</Dato> (Headers) vacío, sin ninguna fila. Cuerpo de la solicitud: <Dato>JSON</Dato>. Agrega cuatro campos de tipo texto:</p>
           <ul className="text-textDim space-y-0.5">
-            <li><Dato>clave</Dato> → pega tu clave (paso 1)</li>
+            <li><Dato>clave</Dato> → pega tu clave (la de «Tu clave», arriba)</li>
             <li><Dato>monto</Dato> → la variable <Dato>Importe</Dato> (Amount)</li>
             <li><Dato>comercio</Dato> → <Dato>Comercio</Dato> (Merchant)</li>
             <li><Dato>tarjeta</Dato> → <Dato>Tarjeta o pase</Dato> (Card or Pass)</li>
@@ -78,9 +78,12 @@ export default function PasosAtajo() {
       <ul className="text-textDim text-[13px] space-y-1 list-disc pl-4">
         <li>
           <span className="text-text">«Se perdió la conexión de red»</span> (The network connection was lost): casi siempre
-          es una fila vacía en Encabezados (Headers). Bórrala con el botón rojo.
+          es una fila vacía en <Dato>Encabezados</Dato> (Headers). Bórrala con el botón rojo.
         </li>
-        <li>La primera vez, iOS pregunta si el atajo se puede conectar a Vorta: toca <span className="text-text">Permitir</span> (Allow).</li>
+        <li>
+          La primera vez, iOS pregunta si el atajo se puede conectar a <Dato>{window.location.host}</Dato>, la dirección de
+          Vorta: toca <Dato>Permitir</Dato> (Allow).
+        </li>
         <li>
           Al probarlo con ▶ sale «no entendí el importe»: es lo esperado, porque no hubo un pago. La prueba de verdad es
           un pago con Apple Pay.
