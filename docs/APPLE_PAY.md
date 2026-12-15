@@ -50,6 +50,31 @@ Ajustes → Apple Pay: crear la clave, asignar cada tarjeta de Wallet y seguir l
 la automatización. Solo pagos con Apple Pay en tienda (iPhone o Watch): la tarjeta física y
 muchas compras en línea no disparan la automatización. Se configura en cada iPhone.
 
+### Si algo falla
+
+Lo que se vio al configurarlo en un iPhone real:
+
+- **"Se perdió la conexión de red" (The network connection was lost) en la acción "Obtener contenido
+  de URL".** Casi siempre es una fila vacía en **Encabezados (Headers)**: iOS manda un encabezado sin
+  nombre y la conexión se corta antes de que `/api/atajo` responda, así que parece un problema de red.
+  Hay que borrar la fila con el botón rojo. Con los pasos de la app, Encabezados va vacío: la clave
+  viaja en el cuerpo. Si ya está vacío y solo falla en un WiFi, probablemente esa red bloquea el
+  dominio: probar con datos móviles.
+- **"Permitir que «Transacción» se conecte a …" (Allow … to connect).** iOS lo pregunta la primera vez
+  que el atajo llama a la URL: hay que tocar **Permitir**.
+- **Los campos quedan como "Entrada del atajo" (Shortcut Input)** y el menú de la variable ofrece datos
+  de archivo (tamaño, ruta…). Hay que tocar **Tipo (Type)**, elegir **Transacción
+  (Transaction)**, casi al final de la lista, y en **Obtener (Get)** el dato: Importe, Comercio o
+  «Tarjeta o pase».
+- **La notificación muestra un nombre de archivo.** La variable "Contenido de la URL" quedó con Tipo
+  **Archivo (File) → Nombre (Name)**: cambiarla a **Texto (Text)**.
+- **Al probar con ▶ sale "Vorta: no entendí el importe "". El pago no se registró."** Es lo esperado:
+  sin un pago real no hay importe. Eso confirma que el atajo llega a Vorta; la clave se comprueba con
+  el primer pago.
+- **No hay pestaña Automatización.** En las versiones de iOS donde Atajos avisa "Your automations are
+  now saved as shortcuts", la automatización se crea con el **+** de la lista de atajos; queda como un
+  atajo llamado "Transacción" con el disparador "When … is tapped" arriba.
+
 ## Seguridad
 
 - La clave solo registra gastos de su dueño: no lee, no edita, no borra. Quien la robe puede

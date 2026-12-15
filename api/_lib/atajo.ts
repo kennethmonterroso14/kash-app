@@ -165,8 +165,8 @@ export async function manejarAtajo(request: Request, deps: DependenciasAtajo): P
   const cuerpo = await leerCuerpo(request)
   if (!cuerpo || typeof cuerpo !== 'object') return texto('Vorta: el atajo mandó un cuerpo que no se puede leer. Usa "Cuerpo de la solicitud: JSON".', 400)
 
-  // La clave va en el encabezado; en el cuerpo también se acepta, porque en
-  // Atajos es más fácil de escribir ahí.
+  // La clave va en el cuerpo, que es lo que enseña la app (en Atajos es más
+  // fácil de escribir ahí); un `Authorization: Bearer` también se acepta.
   const clave = /^Bearer\s+(.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1]?.trim()
     ?? (typeof cuerpo.clave === 'string' ? cuerpo.clave.trim() : '')
   if (!clave) return texto(respuestaPara({ ok: false, codigo: 'clave_invalida' }, '').cuerpo, 401)

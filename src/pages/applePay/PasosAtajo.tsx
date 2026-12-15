@@ -32,10 +32,10 @@ export default function PasosAtajo() {
       <h2 id="pasos-titulo" className="text-text text-[16px] font-semibold mb-3">3. La automatización en tu iPhone</h2>
       <ol className="space-y-4">
         <Paso n={1}>
-          <p>Abre <Dato>Atajos</Dato> → <Dato>Automatización</Dato> → <Dato>+</Dato> → <Dato>Transacción</Dato> (Transaction).</p>
+          <p>Abre <Dato>Atajos</Dato> → <Dato>Automatización</Dato> → <Dato>+</Dato> → <Dato>Transacción</Dato> (Transaction). Si no hay pestaña Automatización y Atajos avisa que las automatizaciones ahora se guardan como atajos (Your automations are now saved as shortcuts), toca el <Dato>+</Dato> de la lista de atajos y elige <Dato>Transacción</Dato>.</p>
         </Paso>
         <Paso n={2}>
-          <p>Elige tus tarjetas, deja todas las categorías y marca <Dato>Ejecutar inmediatamente</Dato> (Run Immediately). Luego <Dato>Nuevo atajo en blanco</Dato>.</p>
+          <p>Elige solo las tarjetas que agregaste arriba, en «Tus tarjetas de Wallet», y deja todas las categorías. Marca <Dato>Ejecutar inmediatamente</Dato> (Run Immediately), o apaga <Dato>Confirmar antes de ejecutar</Dato> (Confirm Before Run). Luego <Dato>Nuevo atajo en blanco</Dato>.</p>
         </Paso>
         <Paso n={3}>
           <p>Agrega la acción <Dato>Obtener contenido de URL</Dato> (Get Contents of URL) con esta dirección:</p>
@@ -51,17 +51,21 @@ export default function PasosAtajo() {
           </div>
         </Paso>
         <Paso n={4}>
-          <p>Toca <Dato>Mostrar más</Dato> (Show More). Método: <Dato>POST</Dato>. Cuerpo de la solicitud: <Dato>JSON</Dato>. Agrega cuatro campos de tipo texto:</p>
+          <p>Toca <Dato>Mostrar más</Dato> (Show More). Método: <Dato>POST</Dato>. Deja <Dato>Encabezados</Dato> (Headers) vacío, sin ninguna fila. Cuerpo de la solicitud: <Dato>JSON</Dato>. Agrega cuatro campos de tipo texto:</p>
           <ul className="text-textDim space-y-0.5">
-            <li><Dato>clave</Dato> → pega tu clave (paso 1)</li>
+            <li><Dato>clave</Dato> → pega tu clave (la de «Tu clave», arriba)</li>
             <li><Dato>monto</Dato> → la variable <Dato>Importe</Dato> (Amount)</li>
             <li><Dato>comercio</Dato> → <Dato>Comercio</Dato> (Merchant)</li>
             <li><Dato>tarjeta</Dato> → <Dato>Tarjeta o pase</Dato> (Card or Pass)</li>
           </ul>
-          <p className="text-textDim">Las variables aparecen arriba del teclado al tocar el valor de cada campo.</p>
+          <p className="text-textDim">
+            Las variables aparecen arriba del teclado al tocar el valor de cada campo. Si el campo queda como <Dato>Entrada
+            del atajo</Dato> (Shortcut Input), tócalo, cambia <Dato>Tipo</Dato> (Type) a <Dato>Transacción</Dato> (Transaction,
+            casi al final de la lista) y elige el dato.
+          </p>
         </Paso>
         <Paso n={5}>
-          <p>Opcional: agrega <Dato>Mostrar notificación</Dato> (Show Notification) con el <Dato>Contenido de la URL</Dato> para ver lo que registró Vorta.</p>
+          <p>Opcional: agrega <Dato>Mostrar notificación</Dato> (Show Notification) con el <Dato>Contenido de la URL</Dato> para ver lo que registró Vorta. Si muestra un nombre de archivo, toca la variable y cambia <Dato>Tipo</Dato> (Type) a <Dato>Texto</Dato> (Text).</p>
         </Paso>
       </ol>
       <p className="text-textDim text-[13px] mt-4">
@@ -70,6 +74,21 @@ export default function PasosAtajo() {
         tienda, con el iPhone o el Apple Watch; la tarjeta física y muchas compras en línea no disparan la
         automatización.
       </p>
+      <h3 className="text-text text-[14px] font-semibold mt-4 mb-1">Si algo falla</h3>
+      <ul className="text-textDim text-[13px] space-y-1 list-disc pl-4">
+        <li>
+          <span className="text-text">«Se perdió la conexión de red»</span> (The network connection was lost): casi siempre
+          es una fila vacía en <Dato>Encabezados</Dato> (Headers). Bórrala con el botón rojo.
+        </li>
+        <li>
+          La primera vez, iOS pregunta si el atajo se puede conectar a <Dato>{window.location.host}</Dato>, la dirección de
+          Vorta: toca <Dato>Permitir</Dato> (Allow).
+        </li>
+        <li>
+          Al probarlo con ▶ sale «no entendí el importe»: es lo esperado, porque no hubo un pago. La prueba de verdad es
+          un pago con Apple Pay.
+        </li>
+      </ul>
     </section>
   )
 }
